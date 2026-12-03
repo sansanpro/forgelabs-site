@@ -187,12 +187,13 @@ The worker's director and quality check need the key on the Windows PC too (see 
   credits. The pack has `quality-check.txt`: Claude fixed two scenes and flagged one claim.
   Two problems showed up in that pack:
   - **The captions file said "Habit-lee", not "Habitly".** The Studio writes the pronunciation
-    into the call to action, and nothing mapped it back. Fixed (`tests/test_captions.py`); live
-    once the PC pulls it.
+    into the call to action, and nothing mapped it back. Fixed (`tests/test_captions.py`), and a
+    live pack the same day says "Habitly".
   - **A zoom fixed by the quality check can still be wrong.** Scene 4 shipped with the
     "Friends" title cut in half and the caption over the last row. The recheck saw it, but only
-    reports, and its suggested band would have cut more of the title. Open: snap a band's edges
-    to blank rows of the screenshot in the engine, instead of trusting Claude's numbers.
+    reports, and its suggested band would have cut more of the title. The next live pack framed
+    the same scene cleanly, so it's hit or miss. Open: snap a band's edges to blank rows of the
+    screenshot in the engine, instead of trusting Claude's numbers.
 
 **Render capacity (measured 2026-11-27 on the render PC: Core i9-12900K, 16 threads, 64 GB).**
 Each run rendered real packs from the golden test's recording, with typing and camera moves on:
@@ -268,10 +269,9 @@ deleted.
   and `studio-store` (version 4) redeployed through the Management API. Checked live: the store
   import returns the rating, `suggest_angles` writes five hooks, `check_hooks` answers,
   `site_visit` records a visit, and `studio_queue_status` refuses anonymous callers.
-- Done 2026-12-02: the worker PC runs the new code with three workers and the Anthropic key, and
-  its packs have the quality check (see "The Studio flow" above).
-- **The worker PC, for the captions fix:** stop the task, pull, start it (README.md). No
-  `pip install` needed: the venv has every package now.
+- Done 2026-12-02: the worker PC runs the new code (with the captions fix) with three workers and
+  the Anthropic key, and its packs have the quality check (see "The Studio flow" above). The venv
+  has every package, so later updates need only stop, pull and start (README.md).
 - **ElevenLabs plan:** Starter (3 voices at once, 40,000 credits a month, about 110 three-ad packs;
   this month's limit is 59,018, until 2027-01-02). A bigger plan raises both; then raise
   `FORGE_WORKERS` to match.
