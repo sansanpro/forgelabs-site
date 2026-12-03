@@ -37,6 +37,7 @@ With `ANTHROPIC_API_KEY` set (and the `anthropic` package installed), Claude wor
 | `tests/test_worker.py` | The worker's checks, without Supabase, including that a pack has three to five different hooks |
 | `tests/test_agents.py` | The director and the quality check, with a stand-in for Claude |
 | `tests/test_voice.py` | ElevenLabs calls: a 429 or a dropped connection is waited out and tried again |
+| `tests/test_captions.py` | Captions write the app's name where the voice was given its spoken spelling |
 | `tests/test_screens.py` | Tablet and desktop screenshots shown whole, and zooms moved off empty space |
 
 ## The job format
@@ -76,7 +77,7 @@ Paths are relative to the job file. Every hook shares the body and the call to a
 
 ### brand
 - **`name`** is shown on screen.
-- **`spoken_name`** is how the voice spells it.
+- **`spoken_name`** is how the voice spells it. When it's one word, captions still write `name`.
 - **`icon`** is a screen key; the icon goes on the end card.
 - **`theme`** takes `style` (`dark` or `light`) and `accent`, and optionally `bg`, `glow`, `text`, `on` and `highlight`. When `bg` is given with `accent`, both are used exactly as given; otherwise the accent is adjusted until text on it is readable.
 

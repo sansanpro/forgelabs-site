@@ -41,6 +41,10 @@ class Job:
         self.icon = brand.get('icon')
         self.theme = themes.build(brand.get('theme'))
         self.display = dict(data.get('display') or {})
+        # The voice says spoken_name (the Studio writes it into the call to action), but captions
+        # write the name. Only a one-word spoken name, since captions are written word by word.
+        if self.spoken_name != self.name and ' ' not in self.spoken_name:
+            self.display.setdefault(self.spoken_name, self.name)
         self.disclaimer = clean(data.get('disclaimer')) or None
 
         self.screens = {}

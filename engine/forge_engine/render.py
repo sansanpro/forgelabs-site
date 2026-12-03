@@ -87,8 +87,11 @@ DOTTED = re.compile(r'^((?:[A-Za-z]\.){2,})([,!?;:]*)$')
 
 def shown(word, display):
     """How a spoken word is written on screen: the job's own spellings first, then letters
-    spelled with dots for the voice ("A.I.") written without them ("AI")."""
+    spelled with dots for the voice ("A.I.") written without them ("AI"). Punctuation after a
+    word stays: "Habit-lee." is written "Habitly."."""
     if word in display: return display[word]
+    core = word.rstrip(',.!?;:')
+    if core in display: return display[core] + word[len(core):]
     m = DOTTED.match(word)
     if m: return m.group(1).replace('.', '') + m.group(2)
     return word

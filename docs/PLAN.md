@@ -181,8 +181,18 @@ The worker's director and quality check need the key on the Windows PC too (see 
   the new studio-ai, the deployed one, and AI off, at desktop and phone width. On 2026-11-28
   `tests/live-flow.mjs` passed against the live site and backend: five AI hooks, a 13 s preview, and
   a 5-video pack (each video and its two images with their own hook) in 215 s. That pack was
-  rendered by the PC's old worker (ae95d12), which wrote no quality check at all: the worker update
-  below is still needed.
+  rendered by the PC's old worker (ae95d12), which wrote no quality check at all.
+- On 2026-12-02, after the worker update, it passed again on the three new workers: preview ready
+  33 s after queueing, the 5-video pack 278 s after (the app estimated 275 s), 570 ElevenLabs
+  credits. The pack has `quality-check.txt`: Claude fixed two scenes and flagged one claim.
+  Two problems showed up in that pack:
+  - **The captions file said "Habit-lee", not "Habitly".** The Studio writes the pronunciation
+    into the call to action, and nothing mapped it back. Fixed (`tests/test_captions.py`); live
+    once the PC pulls it.
+  - **A zoom fixed by the quality check can still be wrong.** Scene 4 shipped with the
+    "Friends" title cut in half and the caption over the last row. The recheck saw it, but only
+    reports, and its suggested band would have cut more of the title. Open: snap a band's edges
+    to blank rows of the screenshot in the engine, instead of trusting Claude's numbers.
 
 **Render capacity (measured 2026-11-27 on the render PC: Core i9-12900K, 16 threads, 64 GB).**
 Each run rendered real packs from the golden test's recording, with typing and camera moves on:
@@ -258,13 +268,13 @@ deleted.
   and `studio-store` (version 4) redeployed through the Management API. Checked live: the store
   import returns the rating, `suggest_angles` writes five hooks, `check_hooks` answers,
   `site_visit` records a visit, and `studio_queue_status` refuses anonymous callers.
-- **The worker PC:** pull the repo, add `ANTHROPIC_API_KEY` to `C:\forge\forgelabs-site\.env.local`,
-  run `pip install -r engine\requirements.txt` in the venv (it now needs `anthropic`), and
-  restart the ForgeWorker task, which now starts three workers. Stop the task before pulling (see
-  README.md). Check three `polling` lines appear across `C:\forge\worker*.log`. Then run
-  `tests/live-flow.mjs` and check the pack has `quality-check.txt`.
-- **ElevenLabs plan:** Starter (3 voices at once, 40,000 credits a month, about 110 three-ad packs).
-  A bigger plan raises both; then raise `FORGE_WORKERS` to match.
+- Done 2026-12-02: the worker PC runs the new code with three workers and the Anthropic key, and
+  its packs have the quality check (see "The Studio flow" above).
+- **The worker PC, for the captions fix:** stop the task, pull, start it (README.md). No
+  `pip install` needed: the venv has every package now.
+- **ElevenLabs plan:** Starter (3 voices at once, 40,000 credits a month, about 110 three-ad packs;
+  this month's limit is 59,018, until 2027-01-02). A bigger plan raises both; then raise
+  `FORGE_WORKERS` to match.
 - **Email from the worker:** add `SMTP_USER`, `SMTP_PASSWORD` (a Google Workspace app password for
   noreply@forgelaboratory.net) and `ALERT_EMAIL` to the PC's `.env.local`, then restart the task.
 - **Third-party terms:** ElevenLabs' commercial terms and the licence of the Canva hand photo.
