@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contact | ForgeLabs</title>
+<meta name="description" content="Write to ForgeLabs about App Ad Studio. We answer by email.">
+<link rel="canonical" href="https://forgelaboratory.net/contact/">
+<meta name="theme-color" content="#0C0806">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..700&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/assets/app.css">
+<style>
+main{max-width:620px}
+h1{font-size:30px; margin-bottom:6px}
+p,li{font-size:15px}
+.top .spacer{flex:1}
+form{margin-top:22px}
+#c-msg{min-height:160px}
+.sent{margin-top:14px; font-size:15px}
+</style>
+<script src="/assets/visit.js" defer></script>
+</head>
+<body>
+<header class="top"><a class="brand" href="/"><i></i>ForgeLabs <span class="sub">App Ad Studio</span></a><span class="spacer"></span><a class="tab" href="/app/#/signin">Sign in</a></header>
+<main><h1>Write to us</h1>
+<p class="muted">Questions about the Studio, a pack, subscribing or your data. It comes straight to Hassan Omar, who makes ForgeLabs, and we answer by email.</p>
+<form id="c-form" novalidate>
+<div class="field"><label for="c-email">Your email</label><input id="c-email" type="email" autocomplete="email" required maxlength="254"></div>
+<div class="field"><label for="c-text">Message</label><textarea id="c-text" required maxlength="4000"></textarea></div>
+<button class="btn pri" type="submit">Send</button>
+<div class="err" id="c-err" role="alert"></div>
+</form>
+<p class="sent good" id="c-sent" role="status" hidden>Thanks. Your message is on its way, and we'll reply to <b id="c-to"></b>.</p>
+<p class="small muted" style="margin-top:28px">Your message and address are kept only to answer you; see the <a href="/privacy/">privacy policy</a>.</p>
+</main>
+<script>
+/* Sends the message to site-contact (supabase/functions/site-contact), which stores it and emails it on */
+(function () {
+  "use strict";
+  var URL_ = "https://cuijqoorjgvlyiyizgxi.supabase.co";
+  var ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN1aWpxb29yamd2bHlpeWl6Z3hpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQxNTUwMjMsImV4cCI6MjEwOTczMTAyM30.jwsfTktibmwUHKj3Gn6Ulk-TQJv__xczdQ5VgQvbXx8";
+  var form = document.getElementById("c-form"), err = document.getElementById("c-err");
+  /* From the Studio's error messages: ?about= says what the message is about */
+  var about = new URLSearchParams(location.search).get("about");
+  if (about) document.getElementById("c-text").value = about.slice(0, 300) + "\n\n";
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var email = document.getElementById("c-email").value.trim(), text = document.getElementById("c-text").value.trim();
+    var btn = form.querySelector("button");
+    err.textContent = "";
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = "Enter your email address, so we can reply."; return; }
+    if (text.length < 2) { err.textContent = "Write your message first."; return; }
+    btn.disabled = true;
+    fetch(URL_ + "/functions/v1/site-contact", {
+      method: "POST",
+      headers: { apikey: ANON, Authorization: "Bearer " + ANON, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email, message: text, page: document.referrer && new URL(document.referrer).hostname === location.hostname ? new URL(document.referrer).pathname : "/contact/" })
+    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (r) {
+        btn.disabled = false;
+        if (r.ok) {
+          form.hidden = true;
+          document.getElementById("c-to").textContent = email;
+          document.getElementById("c-sent").hidden = false;
+          return;
+        }
+        err.textContent = r.d.error === "too_many" ? "That's a few messages in a row. Try again in an hour, or email us directly."
+          : r.d.error === "bad_email" ? "That email address doesn't look right." : "That didn't go through. Try again in a minute.";
+      }).catch(function () { btn.disabled = false; err.textContent = "We couldn't reach the server. Check your connection and try again."; });
+  });
+})();
+</script>
+</body>
+</html>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Turn App Screenshots into Video Ads | ForgeLabs App Ad Studio</title>
-<meta name="description" content="Turn your app's screenshots into video ads for Reels, TikTok and Shorts. Real app screens, no AI actors, a voiceover, captions and ad copy. Free in beta.">
+<meta name="description" content="Turn your app's screenshots into video ads for Reels, TikTok and Shorts. Real app screens, no AI actors, a voiceover, captions and ad copy. Preview your hooks without an account.">
 <meta name="theme-color" content="#0C0806">
 <meta property="og:title" content="Turn your app's screenshots into video ads">
 <meta property="og:description" content="ForgeLabs App Ad Studio: your real screens, hooks that pass a claim check, voiced and captioned. A ready-to-test pack of vertical video ads.">
@@ -28,8 +28,7 @@
       "@id": "https://forgelaboratory.net/#org",
       "name": "ForgeLabs",
       "url": "https://forgelaboratory.net/",
-      "logo": "https://forgelaboratory.net/favicon.svg",
-      "email": "hassan@forgelaboratory.net"
+      "logo": "https://forgelaboratory.net/favicon.svg"
     },
     {
       "@type": "WebSite",
@@ -46,7 +45,11 @@
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "Web",
       "description": "Turns an app's screenshots and screen recordings into ready-to-test vertical video ads, with hooks checked for claims ad platforms commonly reject, an AI voiceover, captions, feed images and ad copy.",
-      "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD", "description": "Free during the beta: one test pack of three to five videos."},
+      "offers": [
+        {"@type": "Offer", "name": "One pack", "price": "15", "priceCurrency": "USD", "description": "One pack of three to five video ads without the watermark."},
+        {"@type": "Offer", "name": "Starter", "price": "30", "priceCurrency": "USD", "description": "5 packs a month, billed monthly."},
+        {"@type": "Offer", "name": "Pro", "price": "49", "priceCurrency": "USD", "description": "10 packs a month, billed monthly."}
+      ],
       "publisher": {"@id": "https://forgelaboratory.net/#org"}
     },
     {
@@ -155,7 +158,7 @@ body[data-hero="hole"] #hero .emberlight{display:none}
   width:30%; height:calc(var(--pw,300px) * .085); border-radius:99px; background:#000;
 }
 .hero-phone{--pw:clamp(250px,22vw,320px); margin-right:4vw}
-.hero-phone .cap{margin-top:14px; font-size:12.5px; color:rgba(233,226,215,.6); text-align:center; max-width:var(--pw)}
+.hero-phone .cap{margin-top:14px; font-size:13px; color:var(--muted); text-align:center; max-width:var(--pw)}
 @media(max-width:959px){.hero-phone{margin:12px auto 0; --pw:min(68vw,290px)}}
 .sound{
   position:absolute; right:calc(var(--pw,300px) * .07); bottom:calc(var(--pw,300px) * .1); z-index:3;
@@ -190,7 +193,7 @@ body[data-hero="hole"] #hero .emberlight{display:none}
 .check-demo li.ok{color:#7BD88F} .check-demo li.ok::before{background:#7BD88F}
 
 /* ── pricing ── */
-.prices{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; margin-top:48px; max-width:860px}
+.prices{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px; margin-top:48px; max-width:1080px}
 .price{background:var(--card); border:1px solid var(--line); border-radius:12px; padding:30px; display:flex; flex-direction:column}
 .price.hl{border-color:var(--ember-line)}
 .price h3{font-size:20px}
@@ -201,13 +204,11 @@ body[data-hero="hole"] #hero .emberlight{display:none}
 .price li{padding:6px 0 6px 22px; position:relative}
 .price li::before{content:""; position:absolute; left:2px; top:13px; width:9px; height:5px;
   border-left:2px solid var(--ember-tx); border-bottom:2px solid var(--ember-tx); transform:rotate(-45deg)}
-@media(max-width:720px){.prices{grid-template-columns:1fr}}
-.wait{display:flex; flex-wrap:wrap; gap:10px}
-.wait input{flex:1 1 180px; min-width:0; background:transparent; border:1px solid var(--line); border-radius:3px;
-  color:var(--ink); font:500 15px Inter,sans-serif; padding:11px 14px}
-.wait input:focus{outline:none; border-color:var(--ember-tx)}
-.wait-msg{flex-basis:100%; margin:0; font-size:13.5px; color:var(--muted)}
-.wait-msg:empty{display:none}
+@media(max-width:900px){.prices{grid-template-columns:1fr; max-width:560px}}
+.founder{margin:26px auto 0; max-width:60ch; font-size:14.5px; color:var(--body)}
+.price{position:relative}
+.price .best{position:absolute; top:-11px; right:22px; background:var(--ember); color:var(--ember-lb); font:700 11px Inter,sans-serif;
+  letter-spacing:.08em; text-transform:uppercase; padding:4px 9px; border-radius:20px}
 
 .qa{margin-top:40px; max-width:780px}
 .qa details{border-top:1px solid var(--line); padding:16px 0}
@@ -250,7 +251,7 @@ setTimeout(function(){
       <a href="#pack">The pack</a>
       <a href="#pricing">Pricing</a>
       <a href="/guide/app-video-ads/">Guide</a>
-      <a href="/app/">Sign in</a>
+      <a href="/app/#/signin">Sign in</a>
       <a class="btn pri" href="/app/?new=1">Make your first ads</a>
     </div>
     <button class="burger" id="burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menu">
@@ -265,7 +266,7 @@ setTimeout(function(){
   <a href="#pack">The pack</a>
   <a href="#pricing">Pricing</a>
   <a href="/guide/app-video-ads/">Guide</a>
-  <a href="/app/">Sign in</a>
+  <a href="/app/#/signin">Sign in</a>
   <a class="btn pri" href="/app/?new=1">Make your first ads</a>
 </div>
 
@@ -283,10 +284,10 @@ setTimeout(function(){
         images, ad copy and a test plan.
       </p>
       <div class="cta-row">
-        <a class="btn pri" href="/app/?new=1">Make your first ads free</a>
+        <a class="btn pri" href="/app/?new=1">Make your first ads</a>
         <a class="btn ghost" href="#examples">See real examples</a>
       </div>
-      <p class="hero-note">Free during the beta. No card needed.</p>
+      <p class="hero-note">Paste your store link to preview your hooks. No account needed.</p>
     </div>
     <div class="hero-phone">
       <div class="phone">
@@ -405,7 +406,7 @@ setTimeout(function(){
       </ul>
       <div class="h">It's like Duolingo, but for your habits.</div>
       <ul style="margin-bottom:0">
-        <li class="ok">Passes. Another brand's name is fine as a comparison, without its logo.</li>
+        <li class="ok">No flags found. Another brand's name is fine as a comparison, without its logo.</li>
       </ul>
     </div>
   </div>
@@ -414,33 +415,45 @@ setTimeout(function(){
 <section id="pricing">
   <div class="wrap">
     <span class="tag rv">Pricing</span>
-    <h2 class="rv" data-reveal>Free while we're in beta.</h2>
+    <h2 class="rv" data-reveal>Preview first. Pay for the clean files.</h2>
+    <p class="sub rv">Paste your store link to preview your hooks, no account needed. With an account, your first pack is a sample: your real ads, watermarked so you can watch them and share them. For ads you can run:</p>
     <div class="prices">
-      <div class="price hl rv">
-        <h3>Beta</h3>
-        <div class="amt">$0</div>
-        <p class="for">Make a full test pack for your app.</p>
+      <div class="price rv">
+        <h3>One pack</h3>
+        <div class="amt">$15<small> once</small></div>
+        <p class="for">For one launch, or to get your sample clean.</p>
         <ul>
-          <li>One test pack: three to five videos, one hook each</li>
-          <li>Images, captions, ad copy and test plan</li>
-          <li>Free previews before you render</li>
-          <li>Eight voices to choose from</li>
+          <li>Three to five videos, one hook each</li>
+          <li>No watermark</li>
+          <li>Images, captions, ad copy and a test plan</li>
+          <li>Doesn't expire</li>
         </ul>
-        <a class="btn pri" href="/app/?new=1">Make your first ads</a>
+        <a class="btn ghost" href="/app/?new=1">Make your first ads</a>
       </div>
       <div class="price rv">
-        <h3>Paid plans</h3>
-        <div class="amt">Soon</div>
-        <p class="for">More packs every month, for apps that test often.</p>
+        <h3>Starter</h3>
+        <div class="amt">$30<small> a month</small></div>
+        <p class="for">For apps that test a new set of hooks every week.</p>
         <ul>
-          <li>Monthly pack allowance</li>
-          <li>Everything in the beta</li>
+          <li>5 packs a month, up to 25 videos</li>
+          <li>No watermark, and every sample clean</li>
+          <li>$6 a pack</li>
+          <li>Cancel any time</li>
         </ul>
-        <form class="wait" id="wait" novalidate>
-          <input id="wait-email" type="email" autocomplete="email" placeholder="you@yourapp.com" aria-label="Your email" required>
-          <button class="btn ghost" type="submit">Tell me when it's ready</button>
-          <p class="wait-msg" id="wait-msg" role="status"></p>
-        </form>
+        <a class="btn ghost" href="/app/?new=1">Make your first ads</a>
+      </div>
+      <div class="price hl rv">
+        <span class="best">Best value</span>
+        <h3>Pro</h3>
+        <div class="amt">$49<small> a month</small></div>
+        <p class="for">For apps that test often, or several apps.</p>
+        <ul>
+          <li>10 packs a month, up to 50 videos</li>
+          <li>No watermark, and every sample clean</li>
+          <li>$4.90 a pack</li>
+          <li>Cancel any time</li>
+        </ul>
+        <a class="btn pri" href="/app/?new=1">Make your first ads</a>
       </div>
     </div>
   </div>
@@ -468,7 +481,9 @@ setTimeout(function(){
       <details><summary>Does it write the hooks for me?</summary>
         <p>Yes. It reads your screenshots and suggests hooks in several proven types, then checks every hook, including the ones you write, for claims ad platforms reject. See <a href="/hooks/">hook examples</a>.</p></details>
       <details><summary>How long does it take?</summary>
-        <p>A preview of every scene takes seconds once it starts. A full pack takes a few minutes. During the beta, jobs can wait a few minutes in the queue; you can close the tab and come back.</p></details>
+        <p>A preview of every scene takes seconds once it starts. A full pack takes a few minutes, and it can wait a few minutes in the queue; you can close the tab and come back.</p></details>
+      <details><summary>What does it cost?</summary>
+        <p>Previewing your hooks costs nothing and needs no account. An account comes with one sample pack, watermarked so you can watch it and share it. For ads you can run, without the watermark: $15 for a pack, or $30 a month for 5 packs, or $49 a month for 10.</p></details>
       <details><summary>What happens to my screenshots?</summary>
         <p>They're stored privately in your account, used only to make your ads, and deleted when you ask. See the <a href="/privacy/">privacy policy</a>.</p></details>
     </div>
@@ -481,18 +496,20 @@ setTimeout(function(){
     <div class="panel flat center rv">
       <span class="tag">Start here</span>
       <h2 data-reveal>Your app deserves ads people watch.</h2>
-      <p class="sub">Create an account, add your app and preview your first ads today.</p>
+      <p class="sub">Paste your store link and see your hooks in about a minute. No account needed to preview.</p>
       <div class="cta-row" style="justify-content:center">
-        <a class="btn pri" href="/app/?new=1">Make your first ads free</a>
-        <a class="btn ghost" href="/app/">Sign in</a>
+        <a class="btn pri" href="/app/?new=1">Make your first ads</a>
+        <a class="btn ghost" href="/app/#/signin">Sign in</a>
       </div>
+      <p class="founder">ForgeLabs is made by Hassan Omar, who also makes StockMatcherAI. The ads on this page were made for it with the same engine, and ran on Meta.
+        <a href="/case-studies/stockmatcherai/">Read the case study</a>, or <a href="/contact/">write to Hassan</a>.</p>
     </div>
   </div>
 </section>
 
 <footer>
   <div class="wrap foot">
-    <a href="mailto:hassan@forgelaboratory.net">hassan@forgelaboratory.net</a>
+    <a href="/contact/">Contact</a>
     <a href="/guide/app-video-ads/">Guide to app video ads</a>
     <a href="/hooks/">Hook examples</a>
     <a href="/examples/">Ad examples</a>
@@ -524,32 +541,6 @@ setTimeout(function(){
       quiet(v);
       if(on){ v.muted = false; v.currentTime = 0; v.play().catch(function(){}); b.textContent = "Mute"; }
       else { v.muted = true; b.textContent = v.id === "hero-video" ? "Sound on" : "Play"; if(v.id !== "hero-video") v.pause(); }
-    });
-  });
-})();
-</script>
-<script>
-/* The paid-plans waitlist: site_waitlist_join() in supabase/migrations/20261127120000_site.sql.
-   If that can't be reached, the visitor gets the email address instead of a dead end. */
-(function(){
-  var form = document.getElementById("wait");
-  if(!form) return;
-  var URL_ = "https://cuijqoorjgvlyiyizgxi.supabase.co";
-  var ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN1aWpxb29yamd2bHlpeWl6Z3hpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQxNTUwMjMsImV4cCI6MjEwOTczMTAyM30.jwsfTktibmwUHKj3Gn6Ulk-TQJv__xczdQ5VgQvbXx8";
-  var input = document.getElementById("wait-email"), msg = document.getElementById("wait-msg"), btn = form.querySelector("button");
-  form.addEventListener("submit", function(e){
-    e.preventDefault();
-    var email = input.value.trim();
-    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ msg.textContent = "Enter your email address."; input.focus(); return; }
-    btn.disabled = true; msg.textContent = "";
-    fetch(URL_ + "/rest/v1/rpc/site_waitlist_join", {
-      method: "POST",
-      headers: { apikey: ANON, Authorization: "Bearer " + ANON, "Content-Type": "application/json" },
-      body: JSON.stringify({ p_email: email, p_note: "paid plans" })
-    }).then(function(r){ return r.ok ? r.json() : false; }).catch(function(){ return false; }).then(function(ok){
-      btn.disabled = false;
-      if(ok === true){ form.reset(); msg.textContent = "You're on the list. We'll email you when paid plans open."; return; }
-      msg.innerHTML = 'That didn\'t go through. Email <a href="mailto:hassan@forgelaboratory.net?subject=App%20Ad%20Studio%20plans">hassan@forgelaboratory.net</a> and we\'ll add you.';
     });
   });
 })();

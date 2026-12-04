@@ -13,6 +13,11 @@
 // Needs the ANTHROPIC_API_KEY secret. Without it every action answers 503 ai_unavailable and the
 // app falls back to its templates and the in-browser hook lint. STUDIO_AI_MODEL overrides the
 // model (default claude-sonnet-5-5). Each account gets 60 calls a day (studio_ai_allow()).
+//
+// A visitor without an account (the site's public key, from the Studio's try page) can ask for
+// suggest_angles and check_hooks only, a few times a day (site_try_allow() in
+// supabase/migrations/20261127120000_site.sql; more answer 429 try_limit). It has no uploads, so
+// suggest_angles takes screen_urls instead: the store's own screenshot links, from studio-store.
 import Anthropic from "npm:@anthropic-ai/sdk@1.3.0";
 
 const MODEL = Deno.env.get("STUDIO_AI_MODEL") ?? "claude-sonnet-5-5";
@@ -20,6 +25,9 @@ const KEY = Deno.env.get("ANTHROPIC_API_KEY");
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
 const ORIGINS = ["https://forgelaboratory.net", "https://www.forgelaboratory.net", "http://localhost:8080"];
+
+const STORE_IMAGE = /^https:\/\/(is\d-ssl\.mzstatic\.com|play-lh\.googleusercontent\.com)\/[^\s"'<>]+$/;
+const TRY_ACTIONS = ["suggest_angles", "check_hooks"];
 
 const CATEGORIES = ["comparison", "problem", "outcome", "anti-gatekeeping", "callout", "curiosity", "values"];
 const ANGLES = ["pain", "result", "watch", "comparison", "proof"];
@@ -211,7 +219,31 @@ async function allowed(auth: string): Promise<boolean> {
   return r.ok && (await r.json()) === true;
 }
 
+/* Whether the token is a signed-in account's, not the site's public key */
+async function isUser(auth: string): Promise<boolean> {
+  const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: ANON, Authorization: auth } });
+  return r.ok && !!(await r.json()).id;
+}
+
+/* A visitor without an account: counted per visitor (a hash of their IP address and browser) and per day */
+async function tryAllowed(req: Request): Promise<boolean> {
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/site_try_allow`, {
+    method: "POST",
+    headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_ip: (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim(),
+                           p_ua: req.headers.get("user-agent") ?? "", p_kind: "ai" }),
+  });
+  return r.ok && (await r.json()) === true;
+}
+
 type Block = { type: "text"; text: string } | { type: "image"; source: { type: "url"; url: string } };
+
+/* Up to six store screenshots by their public links, for a visitor who hasn't uploaded anything */
+function storeImages(urls: unknown): Block[] {
+  return (Array.isArray(urls) ? urls : []).filter((u) => typeof u === "string" && STORE_IMAGE.test(u)).slice(0, 6)
+    .flatMap((u, i): Block[] => [{ type: "text", text: `Store screenshot ${i + 1}:` }, { type: "image", source: { type: "url", url: u } }]);
+}
 
 async function ask(client: Anthropic, system: string, prompt: string | Block[], schema: Record<string, unknown>, effort: "low" | "medium" | "high") {
   const send = (content: string | Block[]) => client.beta.messages.create({
@@ -279,10 +311,14 @@ Deno.serve(async (req) => {
   } catch {
     return json(req, 400, { error: "bad_json" });
   }
-  if (!(await allowed(auth))) return json(req, 429, { error: "ai_daily_limit" });
-
   const brief = (body.brief ?? {}) as Brief;
   if (!cut(brief.name, 80) || !cut(brief.one_liner, 300)) return json(req, 400, { error: "brief_incomplete" });
+  const user = await allowed(auth);
+  if (!user) {
+    if (await isUser(auth)) return json(req, 429, { error: "ai_daily_limit" });
+    if (!TRY_ACTIONS.includes(String(body.action))) return json(req, 401, { error: "not_signed_in" });
+    if (!(await tryAllowed(req))) return json(req, 429, { error: "try_limit" });
+  }
   const client = new Anthropic({ apiKey: KEY });
 
   try {
@@ -295,7 +331,7 @@ Deno.serve(async (req) => {
           `Label each with the ${one} angle, even if you have to write it from another.`
         : `Write one hook for each angle (five in total), strongest first: the one most likely to stop a ` +
           `stranger scrolling comes first.`;
-      const shots = await screenshots(auth, body.screens);
+      const shots = [...(user ? await screenshots(auth, body.screens) : []), ...storeImages(body.screen_urls)];
       const draft = await ask(client, `${RULES}\n\n${ANGLE_GUIDE}`,
         [{ type: "text", text: describe(brief) }, ...shots, { type: "text", text:
           `${ask_} For each, give a benefit line of at most 60 characters that sits under the hook on an ` +

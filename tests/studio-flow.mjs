@@ -1,7 +1,11 @@
 // Walks the Studio app (/app/) through its whole flow against an in-memory fake of the Supabase
-// API. App one starts from a store link with AI on: the import, five hooks with their claim
-// checks, a rewrite, the pre-filled script, the panels, the frame preview, the pack's progress
-// and the finished pack. App two is set up by hand with AI off. No real backend is touched.
+// API. Signed out, it starts on the try page: a store link gives five hooks with their claim
+// checks and a preview, with nothing to download. Signing up from there turns the try into app
+// one, with AI on: the import keeps the try's hooks, then a rewrite, the pre-filled script, the
+// panels, the frame preview, the pack's progress and the finished pack, a watermarked sample.
+// Buying one pack gets the sample clean. App two is set up by hand with AI off. Then the plans
+// page: asking by email while Stripe isn't connected, then Pro through Stripe Checkout. No real
+// backend is touched.
 //
 //   npm install && npx playwright install chromium     once
 //   npm run test:ui                                    screenshots go to tests/out/
@@ -25,8 +29,10 @@ const USER = { id: randomUUID(), email: 'founder@example.com' };
 const db = { studio_accounts: [{ id: USER.id, email: USER.email, free_packs: 1, packs_used: 0, is_admin: false }],
   studio_projects: [], studio_assets: [], studio_hooks: [], studio_batches: [], studio_jobs: [] };
 const calls = [];
+const fnCalls = [];  // edge function calls: path, Authorization header and body
 const store = {};  // uploaded files, by storage path
 let aiOn = true;   // studio-ai answers like the deployed function with ANTHROPIC_API_KEY set, or 503
+let billingOn = true;  // studio-billing answers as with the Stripe secrets set, or 503
 
 /* studio-ai: five hooks one per angle, a claim check that blocks one of them, and a script */
 function studioAi(d) {
@@ -80,7 +86,30 @@ async function api(route) {
   if (path.startsWith('/storage/v1/object/sign/x/')) return route.fallback();
   if (method === 'OPTIONS') return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
   if (path.startsWith('/auth/v1/')) return json(route, 200, { access_token: 'tok', refresh_token: 'ref', user: USER });
+  if (path.startsWith('/functions/v1/')) fnCalls.push({ path, auth: req.headers()['authorization'], body: JSON.parse(body || '{}') });
   if (path === '/functions/v1/studio-ai') { const [st, out] = studioAi(JSON.parse(body)); return json(route, st, out); }
+  if (path === '/functions/v1/site-contact') return json(route, 200, { ok: true });
+  if (path === '/functions/v1/studio-billing') {
+    if (!billingOn) return json(route, 503, { error: 'billing_unavailable' });
+    const a = db.studio_accounts[0], { action, plan, batch } = JSON.parse(body);
+    if (action === 'portal') return json(route, 200, { url: 'http://forge.test/fake-portal' });
+    // Stripe Checkout and its webhook in one: Stripe sends the customer back, and a moment later the
+    // webhook marks the sample clean or the account paid, so the page has to wait for it
+    if (plan === 'pack') {
+      setTimeout(() => { db.studio_batches.find(x => x.id === batch).unlocked = true; a.stripe_customer = 'cus_test'; }, 1500);
+      return json(route, 200, { url: 'http://forge.test/app/#/paid/' + batch });
+    }
+    setTimeout(() => Object.assign(a, { subscribed_until: new Date(Date.now() + 30 * 864e5).toISOString(), plan_packs: { starter: 5, pro: 10 }[plan],
+      stripe_customer: 'cus_test', stripe_subscription: 'sub_test' }), 1500);
+    return json(route, 200, { url: 'http://forge.test/app/#/subscribe/done' });
+  }
+  if (path === '/functions/v1/studio-files') {
+    const b = db.studio_batches.find(x => x.id === JSON.parse(body).batch), a = db.studio_accounts[0];
+    if (!(a.subscribed_until > new Date().toISOString()) && !b.unlocked) return json(route, 403, { error: 'not_subscribed' });
+    const links = {};
+    for (const f of b.result.clean.files) links[f] = SB + '/storage/v1/object/sign/x/clean/' + f + '?token=t';
+    return json(route, 200, { links, zip: b.result.clean.zip });
+  }
   if (path === '/functions/v1/studio-store') {
     if (!/apps\.apple\.com\/.*id\d+/.test(JSON.parse(body).url)) return json(route, 400, { error: 'store_link' });
     // The square icon in the screenshot list stands in for a tablet shot: it must be skipped
@@ -105,7 +134,9 @@ async function api(route) {
     if (new Set(said).size < said.length) return json(route, 400, { message: 'hooks_must_differ', code: 'P0001' });
     if (p_kind === 'pack') { const a = db.studio_accounts[0]; if (a.packs_used >= a.free_packs) return json(route, 400, { message: 'no_packs_left', code: 'P0001' }); a.packs_used++; }
     b.status = 'queued';
-    const j = { id: randomUUID(), batch_id: b.id, owner: USER.id, kind: p_kind, status: 'queued', created_at: new Date().toISOString(), progress: null };
+    const paid = db.studio_accounts[0].subscribed_until > new Date().toISOString();
+    const j = { id: randomUUID(), batch_id: b.id, owner: USER.id, kind: p_kind, status: 'queued', created_at: new Date().toISOString(), progress: null,
+      watermark: p_kind === 'pack' && !paid };
     db.studio_jobs.push(j);
     return json(route, 200, j);
   }
@@ -164,24 +195,44 @@ page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/
 page.on('dialog', d => d.accept());
 const shot = async (n) => { await page.waitForTimeout(400); await page.screenshot({ path: `${OUT}/${n}.png`, fullPage: true }); console.log('shot', n); };
 
-// Sign up: the apps page leads with the paste box
+// 0. Signed out, "Make your first ads" opens the try page: hooks from a store link, nothing to download
+const ANON = readFileSync(ROOT + '/assets/studio.js', 'utf8').match(/var ANON = "([^"]+)"/)[1];
 await page.goto('http://forge.test/app/?new=1');
-await page.fill('#a-email', USER.email); await page.fill('#a-pw', 'correct horse battery');
-await page.click('button[type=submit]');
-await page.waitForSelector('#start-link'); await shot('01-apps-empty');
+await page.waitForSelector('#start-link');
+if (!(await page.isVisible('text=See your ad before you sign up'))) errors.push('signed out, the Studio should open on the try page');
+await shot('01-try');
 await page.fill('#start-link', 'https://example.com/not-a-store');
 await page.click('#start-go');
 await page.waitForFunction(() => /isn't an App Store or Google Play link/.test(document.getElementById('start-status').textContent));
-
-// 1. Paste the store link: the import starts by itself and ends on review
 await page.fill('#start-link', 'https://apps.apple.com/us/app/habitly/id1234567890');
 await page.dispatchEvent('#start-link', 'paste');
+await page.waitForFunction(() => document.querySelectorAll('.hook').length === 5 && !document.querySelector('.badge.wait'), null, { timeout: 20000 });
+await page.waitForTimeout(1200);
+await shot('02-try-hooks');
+const tried = fnCalls.filter(c => c.path === '/functions/v1/studio-ai' && c.body.action === 'suggest_angles');
+if (tried.length !== 1 || tried[0].auth !== 'Bearer ' + ANON) errors.push('the try should ask for hooks with the public key, got ' + JSON.stringify(tried.map(c => c.auth)));
+if (tried[0] && (tried[0].body.screen_urls || []).length !== 3) errors.push('the try should show the AI the three phone screenshots by their store links');
+if (await page.locator('.badge.ok', { hasText: 'No flags found' }).count() !== 4 || await page.locator('.badge.bad').count() !== 1)
+  errors.push('the try should badge four hooks "No flags found" and block one');
+if (await page.locator('[data-dl], a[download], video').count()) errors.push('the try page should have nothing to download or play');
+if (!/first second/.test(await page.textContent('#pv-cap'))) errors.push('the try should preview a hook over the first screen');
+const keptTry = await page.evaluate(() => JSON.parse(localStorage.getItem('fl_try') || 'null'));
+if (!keptTry || keptTry.hooks.length !== 5 || keptTry.name !== 'Habitly') errors.push('the try should be kept in the browser for sign-up');
+
+// 1. Sign up from the try: the app starts with the try's hooks, and the import ends on review
+await page.click('.go a.btn.pri');
+await page.waitForSelector('#a-email');
+if (!/sets up Habitly with your hooks/.test(await page.textContent('.auth .next'))) errors.push('sign-up should say the try carries over');
+await page.fill('#a-email', USER.email); await page.fill('#a-pw', 'correct horse battery');
+await page.click('button[type=submit]');
 await page.waitForSelector('.importing', { timeout: 10000 });
-await shot('02-importing');
+await shot('03-importing');
 await page.waitForURL(/\/review$/, { timeout: 30000 });
+if (fnCalls.filter(c => c.body.action === 'suggest_angles').length !== 1) errors.push("the try's hooks should be kept, not written again");
+if (await page.evaluate(() => localStorage.getItem('fl_try'))) errors.push('the try should be cleared once it became an app');
 await page.waitForFunction(() => document.querySelectorAll('.hook').length === 5 && !document.querySelector('.badge.wait'), null, { timeout: 15000 });
 await page.waitForTimeout(1200);
-await shot('03-review');
+await shot('04-review');
 const p1 = db.studio_projects[0], a1 = db.studio_assets.filter(a => a.project_id === p1.id);
 if (p1.name !== 'Habitly' || p1.brief.one_liner !== 'Streaks for your daily habits' || p1.brief.store_ratings !== 12345)
   errors.push('the import did not fill in the brief: ' + JSON.stringify([p1.name, p1.brief]));
@@ -208,7 +259,7 @@ await page.fill('#sc-line', 'Build habits that stick.');
 await page.click('#adv summary');
 await page.selectOption('[data-s="2"][data-f="move"]', 'zoom:bottom');
 await page.waitForTimeout(900);
-await shot('04-review-panels');
+await shot('05-review-panels');
 
 // Frames first (free), then the pack from the preview screen
 await page.waitForSelector('#m-prev:not([disabled])');
@@ -220,18 +271,34 @@ job.status = 'done'; batch.status = 'preview_ready';
 batch.preview = { base: USER.id + '/' + batch.id + '/' + job.id, files: [], manifest: { kind: 'preview', strips: { 'h1-comparison': 'h1-comparison-preview.jpg', 'h2-callout': 'h2-callout-preview.jpg' } } };
 await page.waitForSelector('.strips img', { timeout: 15000 });
 await page.waitForTimeout(1500);
-await shot('05-preview');
+await shot('06-preview');
 await page.click('#p-pack');
 await page.waitForFunction(() => /Making your 5 ads/.test(document.body.innerText), null, { timeout: 10000 });
 const job2 = db.studio_jobs[1];
 job2.status = 'running'; job2.progress = 'Rendering video 2 of 5'; batch.status = 'running';
 await page.waitForFunction(() => /video 2 of 5/.test(document.body.innerText) && /left/.test(document.body.innerText), null, { timeout: 15000 });
-await shot('06-rendering');
+await shot('07-rendering');
+if (!job2.watermark || !/Marking your sample/.test(await page.textContent('.stages'))) errors.push('a pack without a subscription is a sample, with its marking stage');
 job2.status = 'done'; batch.status = 'done';
-batch.result = { base: USER.id + '/' + batch.id + '/' + job2.id, files: [], manifest: JSON.parse(readFileSync(ROOT + '/engine/tests/out/fixture-pack/manifest.json', 'utf8')) };
+const packBase = USER.id + '/' + batch.id + '/' + job2.id, sampleManifest = JSON.parse(readFileSync(ROOT + '/engine/tests/out/fixture-pack/manifest.json', 'utf8'));
+batch.result = { base: packBase, files: [], manifest: sampleManifest,
+  clean: { bucket: 'studio-clean', base: packBase, zip: 'habitly-ad-pack.zip',
+           files: ['habitly-ad-pack.zip', ...sampleManifest.ads.map(a => 'videos/' + a.files.video)] } };
 await page.waitForSelector('.ready video', { timeout: 15000 });
 await page.waitForTimeout(1500);
-await shot('07-ready');
+await shot('08-sample');
+if (!/Your sample ads are ready/.test(await page.textContent('.ready')) || !(await page.isVisible('.ready a[href="#/subscribe"]')))
+  errors.push('a sample should say so, and offer the clean files with a subscription');
+if (!/Download the sample/.test(await page.textContent('.ready a.btn.pri'))) errors.push('the zip button should say it is the sample');
+
+// One pack for $15 gets this sample clean: Stripe, then back to a page that waits for the webhook
+await page.click('[data-buy]');
+await page.waitForFunction(() => /Confirming your payment/.test(document.body.innerText), null, { timeout: 10000 });
+await page.waitForFunction(() => /You bought this pack clean/.test(document.body.innerText), null, { timeout: 20000 });
+await shot('09-bought-clean');
+const bought = fnCalls.filter(c => c.path === '/functions/v1/studio-billing').pop();
+if (!bought || bought.body.plan !== 'pack' || bought.body.batch !== batch.id) errors.push('the $15 button should buy one pack for this sample');
+if (!(await page.$$eval('.ready video', els => els.every(e => /\/x\/clean\/videos\//.test(e.getAttribute('src') || ''))))) errors.push('a sample bought clean should play the clean videos');
 const links = await page.$$eval('[data-dl]', els => els.map(e => e.getAttribute('href')));
 console.log('download links:', links.length, links.slice(0, 3));
 console.log('batches:', db.studio_batches.length, '(preview and pack should share one)');
@@ -264,7 +331,7 @@ await page.waitForFunction(() => document.querySelectorAll('.shot').length === 5
 await page.setInputFiles('#up-icon', join(FIX, 'icon.png'));
 await page.waitForSelector('.iconprev', { timeout: 15000 });
 await page.waitForTimeout(900);
-await shot('08-by-hand');
+await shot('10-by-hand');
 const p2 = db.studio_projects[1];
 if (p2.name !== 'Habitly' || p2.brief.comparison !== "It's like Duolingo, but for your habits" || p2.brief.spoken_name !== 'Habit-lee')
   errors.push('step 1 did not save itself: ' + JSON.stringify([p2.name, p2.brief]));
@@ -285,11 +352,52 @@ await page.fill('[data-s="0"][data-f="say"]', 'Tick off a habit and watch your d
 await page.fill('[data-s="1"][data-f="say"]', "Every streak shows how far you've come.");
 await page.fill('[data-s="2"][data-f="say"]', 'Friends keep you honest.');
 await page.waitForTimeout(900);
-await shot('09-by-hand-review');
+await shot('11-by-hand-review');
 const label = await page.textContent('#m-pack');
 console.log('pack button:', label);
-if (label !== 'No free packs left') errors.push('the free pack is used: the button should say so, got ' + label);
-if (await page.isDisabled('#m-prev')) errors.push('the frame check should be free and ready');
+if (label !== 'Sample made') errors.push('the sample pack is used: the button should say so, got ' + label);
+if (await page.isDisabled('#m-prev')) errors.push("the frame check doesn't use a pack and should be ready");
+
+// The plans page: while Stripe isn't connected, the request is emailed instead
+billingOn = false;
+await page.goto('http://forge.test/app/#/subscribe');
+await page.waitForSelector('[data-plan="pro"]');
+const cards = await page.$$eval('.plancard', els => els.map(e => e.querySelector('h3').textContent + ' ' + e.querySelector('.amt').textContent));
+if (cards.join(' | ') !== 'One pack $15 once | Starter $30 a month | Pro $49 a month') errors.push('the plans should be one pack, Starter and Pro, got ' + cards);
+await page.click('[data-plan="pro"]');
+await page.waitForSelector('#sub-ask-go');
+await page.fill('#sub-note', 'For two apps');
+await page.click('#sub-ask-go');
+await page.waitForFunction(() => /Thanks/.test(document.getElementById('sub-msg').textContent));
+const asked = fnCalls.filter(c => c.path === '/functions/v1/site-contact');
+if (asked.length !== 1 || asked[0].body.kind !== 'subscribe' || asked[0].body.message !== 'For two apps') errors.push('the subscription request should reach site-contact');
+
+// With Stripe: Pro through Checkout, back to the Studio, which waits for the webhook, then billing can be managed
+billingOn = true;
+await page.goto('about:blank');
+await page.goto('http://forge.test/app/#/subscribe');
+await page.waitForSelector('[data-plan="pro"]');
+await shot('12-plans');
+const before = fnCalls.length;
+await page.click('[data-plan="pro"]');
+await page.waitForFunction(() => /Confirming your payment/.test(document.body.innerText), null, { timeout: 10000 });
+await page.waitForFunction(() => /You're on Pro/.test(document.body.innerText), null, { timeout: 20000 });
+await shot('13-subscribed');
+const checkouts = fnCalls.slice(before).filter(c => c.path === '/functions/v1/studio-billing');
+if (checkouts.length !== 1 || checkouts[0].body.action !== 'checkout' || checkouts[0].body.plan !== 'pro') errors.push('Choose Pro should open Stripe Checkout for Pro');
+if (!(await page.isVisible('text=Switch to Starter'))) errors.push('a Pro subscriber should be able to switch to Starter');
+await page.click('#sub-manage');
+await page.waitForURL(/fake-portal/);
+if (fnCalls.filter(c => c.path === '/functions/v1/studio-billing').pop().body.action !== 'portal') errors.push('Manage billing should open the Stripe portal');
+
+// Subscribed: the sample's clean files are offered
+await page.goto('http://forge.test/app/#/app/' + p1.id + '/make/' + batch.id);
+await page.waitForFunction(() => /these are the clean files/.test(document.body.innerText), null, { timeout: 15000 });
+await shot('14-clean');
+const srcs = await page.$$eval('.ready video', els => els.map(e => e.getAttribute('src') || ''));
+if (srcs.length !== 5 || !srcs.every(u => u.includes('/x/clean/videos/'))) errors.push('a subscriber should play the clean videos, got ' + srcs);
+if (!/\/x\/clean\/habitly-ad-pack\.zip/.test(await page.getAttribute('.ready a.btn.pri', 'href') || '')) errors.push('a subscriber should download the clean zip');
+if (!/pack.? left this month/.test(await page.textContent('.packs'))) errors.push('the header should count the month\'s packs');
 
 console.log(errors.length ? errors.join('\n') : 'no page errors');
 await b.close();

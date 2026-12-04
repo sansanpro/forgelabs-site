@@ -8,6 +8,10 @@
 // Store comes from Apple's lookup service plus the listing page (for the subtitle); Google Play
 // from its listing page. The images stay on the stores' own hosts, which allow browsers to fetch
 // them, and the app uploads them like any screenshot.
+//
+// A signed-in account can call it freely. A visitor without one (the site's public key, from the
+// Studio's try page) gets a few imports a day: site_try_allow() in
+// supabase/migrations/20261127120000_site.sql counts them, and more answer 429 try_limit.
 
 const ORIGINS = ["https://forgelaboratory.net", "https://www.forgelaboratory.net", "http://localhost:8080"];
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36";
@@ -43,6 +47,18 @@ async function signedIn(auth: string): Promise<boolean> {
     headers: { apikey: Deno.env.get("SUPABASE_ANON_KEY")!, Authorization: auth },
   });
   return r.ok && !!(await r.json()).id;
+}
+
+/* A visitor without an account: counted per visitor (a hash of their IP address and browser) and per day */
+async function tryAllowed(req: Request): Promise<boolean> {
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/rpc/site_try_allow`, {
+    method: "POST",
+    headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_ip: (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim(),
+                           p_ua: req.headers.get("user-agent") ?? "", p_kind: "store" }),
+  });
+  return r.ok && (await r.json()) === true;
 }
 
 async function get(url: string): Promise<Response> {
@@ -140,7 +156,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   if (req.method !== "POST") return json(req, 405, { error: "method_not_allowed" });
   const auth = req.headers.get("authorization") ?? "";
-  if (!auth.startsWith("Bearer ") || !(await signedIn(auth))) return json(req, 401, { error: "not_signed_in" });
+  if (!auth.startsWith("Bearer ")) return json(req, 401, { error: "not_signed_in" });
 
   let body: Record<string, unknown>;
   try {
@@ -150,6 +166,7 @@ Deno.serve(async (req) => {
   }
   const where = parse(text(body.url, 500));
   if (!where) return json(req, 400, { error: "store_link" });
+  if (!(await signedIn(auth)) && !(await tryAllowed(req))) return json(req, 429, { error: "try_limit" });
 
   try {
     const app = where.store === "apple" ? await apple(where.id, where.country) : await google(where.id);

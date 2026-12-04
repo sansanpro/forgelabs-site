@@ -4,6 +4,11 @@ Polls the ForgeLabs Supabase project for a job (studio_claim_job), downloads the
 uploads, runs the engine, uploads the results to studio-renders/{owner}/{batch}/{job}/ and
 reports back (studio_finish_job). One job at a time.
 
+A pack for an account without a subscription is a sample (the job's watermark is set): the worker
+uploads the clean files to studio-clean, which the account can't read, and a watermarked copy to
+studio-renders (forge_engine/watermark.py). It tells studio_claim_job it can do this, so a worker
+running code from before samples is never given one.
+
     .venv/bin/python worker.py            runs until stopped (Ctrl-C)
     .venv/bin/python worker.py --once     takes one job if there is one, then exits
 
@@ -37,7 +42,7 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from forge_engine import agents, job as jobs, pack, render  # noqa: E402
+from forge_engine import agents, job as jobs, pack, render, watermark  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = 40_000_000  # a phone screenshot is under 4 million
 
@@ -49,7 +54,8 @@ MOTIONS = {'rise', 'page', 'zoom', 'play'}
 HEX = re.compile(r'^#[0-9a-fA-F]{6}$')
 MAX_UPLOAD = 60 * 1024 * 1024
 SITE = 'https://forgelaboratory.net'
-SUPPORT = 'hassan@forgelaboratory.net'
+CONTACT = f'{SITE}/contact/'
+FEATURES = ['watermark']  # what this worker can do, for studio_claim_job
 
 
 def load_env():
@@ -256,6 +262,12 @@ def heartbeat(jid, last, stop):
             pass
 
 
+def listing(folder):
+    """Every file under folder, as storage keys relative to it: always '/', even on a Windows worker"""
+    return [os.path.relpath(os.path.join(root, n), folder).replace(os.sep, '/')
+            for root, _, names in os.walk(folder) for n in sorted(names)]
+
+
 def run(sb, job_row, name):
     jid, owner, kind = job_row['id'], job_row['owner'], job_row['kind']
     batch = sb.get('studio_batches', f'id=eq.{job_row["batch_id"]}&select=id,spec,owner')[0]
@@ -288,16 +300,24 @@ def run(sb, job_row, name):
             log('Recording the voiceovers')
             manifest = pack.make_pack(job, out, log=log, workdir=workdir)
         base = f'{owner}/{batch["id"]}/{jid}'
-        files = []
-        for root, _, names in os.walk(out):
-            for n in sorted(names):
-                # Storage keys always use '/', even on a Windows worker
-                rel = os.path.relpath(os.path.join(root, n), out).replace(os.sep, '/')
-                files.append(rel)
+        clean = None
+        if kind == 'pack' and job_row.get('watermark'):
+            log('Marking the sample')
+            sample_dir = os.path.join(workdir, 'sample')
+            sample = watermark.sample(out, sample_dir, manifest, log=log)
+            clean = {'bucket': 'studio-clean', 'base': base, 'files': listing(out), 'zip': manifest['zip']}
+            log(f'Uploading {len(clean["files"])} clean files')
+            for rel in clean['files']:
+                sb.upload('studio-clean', f'{base}/{rel}', os.path.join(out, rel))
+            out, manifest = sample_dir, sample
+        files = listing(out)
         log(f'Uploading {len(files)} files')
         for rel in files:
             sb.upload('studio-renders', f'{base}/{rel}', os.path.join(out, rel))
-        return {'base': base, 'files': files, 'manifest': manifest}
+        result = {'base': base, 'files': files, 'manifest': manifest}
+        if clean:
+            result['clean'] = clean
+        return result
     finally:
         stop.set()
         shutil.rmtree(workdir, ignore_errors=True)
@@ -341,7 +361,12 @@ def tell_customer(sb, row, ok, error=None):
         return
     app = text((b['spec'].get('brand') or {}).get('name'), 60) or 'your app'
     link = f'{SITE}/app/#/app/{b["project_id"]}/make'
-    if ok:
+    if ok and row.get('watermark'):
+        send_mail(email, f'Your sample ads for {app} are ready',
+                  f'Your sample pack for {app} is ready to watch:\n{link}\n\n'
+                  'Its videos and images are watermarked. Share them with your team and check every\n'
+                  'claim, then subscribe in the Studio to download the clean files.\n\nForgeLabs App Ad Studio\n')
+    elif ok:
         send_mail(email, f'Your ads for {app} are ready',
                   f'Your test pack for {app} is ready to download:\n{link}\n\n'
                   'Watch every video once with sound on and once with it off, and check every claim is\n'
@@ -350,7 +375,7 @@ def tell_customer(sb, row, ok, error=None):
         send_mail(email, f"Your ad pack for {app} didn't finish",
                   f"Your test pack for {app} didn't finish: {error}\n\n"
                   f"It didn't use up your pack. Open the Studio to try again:\n{link}\n\n"
-                  f'If it keeps happening, email {SUPPORT}.\n\nForgeLabs App Ad Studio\n')
+                  f'If it keeps happening, write to us: {CONTACT}\n\nForgeLabs App Ad Studio\n')
 
 
 def finish(sb, row, name, ok, result, error):
@@ -378,7 +403,7 @@ def main():
     print(f'worker {name} polling {sb.url}', flush=True)
     while True:
         try:
-            rows = sb.rpc('studio_claim_job', {'p_worker': name}) or []
+            rows = sb.rpc('studio_claim_job', {'p_worker': name, 'p_features': FEATURES}) or []
         except Exception as e:
             print('claim failed:', e, flush=True)
             rows = []

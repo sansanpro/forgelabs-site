@@ -244,13 +244,72 @@ deleted.
   director, the review and the recheck, at $2 and $10 a million), plus the app's hook and script
   calls when a project is set up.
 
+**Try first, samples and subscriptions (2026-12-03), from the owner's request:** free preview,
+watermarked sample, then pay for the clean file. README.md, "Plans and limits", has the details.
+- **Preview without an account.** Signed out, `/app/` is a try page: paste a store link (or try
+  StockMatcherAI's) and get five hooks with their claim checks and the ad's first second over the
+  first store screenshot. `studio-store` and `studio-ai` answer the site's public key a few times a
+  day per visitor (`site_try_allow()`), with the store's screenshot links instead of uploads.
+  Nothing renders and nothing can be downloaded. The try stays in the browser for a week and
+  becomes the first app at sign-up, keeping its hooks and their checks.
+- **A watermarked sample with an account.** `studio_queue()` marks an unsubscribed account's pack
+  as a sample (`studio_jobs.watermark`). The worker renders it as usual, uploads the clean files to
+  the private `studio-clean` bucket and a copy with "SAMPLE" over every video and image to
+  `studio-renders` (`forge_engine/watermark.py`: 1.6 s for a 20-second 1080x1920 video on the
+  render PC, plus uploading the clean files, about 6 s an ad in all). Only a worker that says it can watermark gets a sample, so the pre-sample worker
+  can't hand one out clean.
+- **Clean files with a subscription.** `studio_accounts.subscribed_until`, set by hand for now: no
+  checkout. "Ask to subscribe" emails the owner (`site-contact`) with the line to run. Subscribed
+  accounts get clean packs (`plan_packs`, default 10, every 30 days) and the clean files of earlier
+  samples (`studio-files`).
+- **The UI review, items 2 to 9:** a show-password button, a line on what happens after sign-up and
+  on what happens to screenshots, and sign-in by emailed link (magic link, with its own template);
+  the muted grey raised from 6.4:1 to 8.6:1 (and the hero caption, the input placeholders and the
+  journey labels); "No flags found" instead of "Passes"; one label, "Make your first ads",
+  everywhere; a contact form (`/contact/`) instead of email links; `/pricing` landing on the
+  pricing section at once; a line about the founder; fade-ins shown once a scroll settles, so
+  nothing stays blank. Every "free during the beta" and "no card" line is gone, including the
+  share image (re-rendered), the FAQ, llms.txt and the confirmation email; the terms and privacy
+  policy describe previews, samples and subscriptions, and the privacy policy now says Anthropic
+  sees screenshots, which it already did.
+
 **Decisions for the owner (from the review):**
 - **Rendering stays on the PC** (decided 2026-11-27). Still open: running the task as a
   low-privilege account instead of SYSTEM, which changes where the service-role key lives.
-- **Billing and real prices.** No Stripe key exists for the Studio.
-- **Sign-up without a password:** magic links need only an app change and an email template;
-  Google sign-in needs a Google OAuth client the owner creates. A public "check your hook" box
-  on the home page would let people try something before signing up.
+- **Prices (2026-12-03): one pack $15; Starter $30 a month for 5 packs; Pro $49 a month for 10.**
+  A pack costs about $0.29 to make (voiceovers about $0.11 at 580 credits a 5-ad pack, measured, at
+  ElevenLabs Creator or Pro rates; Claude about $0.15 for the render's director and check plus the
+  setup calls; storage and transfer about $0.03 for 40 MB). With card fees (2.9% + 30¢):
+  | Option | Price | Cost at full use | Margin |
+  |---|---|---|---|
+  | One pack | $15 | $0.29 + $0.74 fees = $1.03 | 93% |
+  | Starter | $30 a month | $1.45 + $1.17 fees = $2.62 | 91% |
+  | Pro | $49 a month | $2.90 + $1.72 fees = $4.62 | 91% |
+  Subscribers who use fewer packs cost less. The sample a free account gets costs the same $0.29,
+  covered by about one conversion in 50. Fixed costs to expect: ElevenLabs Creator ($22) once
+  Starter's 40,000 credits (about 65 five-ad packs a month, samples included) run short, and
+  Supabase Pro ($25) once storage passes the free 1 GB (about 25 samples, which keep a clean and a
+  watermarked copy). Against the market (2026-12-03): Creatify Pro $55 a month; Sovran $99 for 50
+  video ads; Creatify and Arcads work out at $6-11 a finished video. Pro is $4.90 a pack, about $1 a
+  video; the single pack is priced high on purpose, as the step up from the free sample.
+- **Billing through Stripe** (built 2026-12-03): Checkout for the three prices (`studio-billing`),
+  a webhook that records one-pack payments and keeps `subscribed_until` and `plan_packs` in step with
+  the subscription (`stripe-webhook`), and Stripe's billing page for the card, invoices, switching
+  plan and cancelling. `supabase/stripe-setup.mjs` makes the prices, the webhook and the billing
+  page's settings in the owner's Stripe account and stores the secrets; it reads the key from
+  `STRIPE_SECRET_KEY` or `STRIPE_API_KEY` in `.env.local`. A test key takes only Stripe's test cards.
+  Until then, Subscribe falls back to emailing the owner. The terms now cover monthly renewal,
+  cancelling at the end of the paid month, no refunds for part months (except where the law says
+  otherwise), a subscription's packs not carrying over, bought packs not expiring, and 30 days'
+  notice of a price change: the owner should read them.
+- **Sign-up with Google or email:** email (password or magic link) works. "Continue with Google" is
+  built and appears once Google is on; Google only lets the owner create the OAuth client, in its
+  console, with the values in `supabase/auth-google.mjs`, then that script switches it on. The
+  consent screen shows a support address to everyone, so it shouldn't be a personal one.
+- **The owner's email is off everything public** (2026-12-03): the site, llms.txt, the worker's
+  emails, and the code and docs in this repo. The contact form delivers to the `CONTACT_TO`
+  secret. Older commits still contain it; removing it from history means rewriting it, which
+  needs the owner's say-so.
 - **Three to five hooks:** decided 2026-11-27. A pack needs three to five different hooks.
 - **Music** needs a licensed library. **Store badges** need Apple's and Google's artwork, used
   under their guidelines.
@@ -259,7 +318,8 @@ deleted.
   worker. It protects the customer from themselves, not the system, so it waits.
 - **Sign-up abuse:** Supabase already rate-limits sign-ups per IP and email confirmation is on.
   A CAPTCHA (Turnstile or hCaptcha) needs an account. `site_visit()` can be called by anyone, like
-  any page counter; it stops counting one visitor after 200 an hour.
+  any page counter; it stops counting one visitor after 200 an hour. The try page's AI calls are
+  capped at 500 a day across all visitors; a CAPTCHA would protect that budget better.
 - **Captions** break at punctuation or at about 860 px. Breaking at phrase boundaries would
   change every ad's captions, so it needs a look at real packs first.
 

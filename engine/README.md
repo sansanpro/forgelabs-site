@@ -29,15 +29,17 @@ With `ANTHROPIC_API_KEY` set (and the `anthropic` package installed), Claude wor
 | `forge_engine/agents.py` | Claude as the director and the quality check |
 | `forge_engine/sfx.py` | Mixes the sound effects from `assets/sfx/` |
 | `forge_engine/pack.py` | Builds the preview or the pack: files, captions, ad copy, test plan, zip |
-| `worker.py` | Takes jobs from Supabase, checks them as untrusted input, renders, uploads |
+| `forge_engine/watermark.py` | Makes a sample from a finished pack: "SAMPLE" over every video and image, and a zip of its own |
+| `worker.py` | Takes jobs from Supabase, checks them as untrusted input, renders, uploads. A sample's clean files go to `studio-clean`, its watermarked copy to `studio-renders` |
 | `tools/make_hand_asset.py` | Cuts a green-screen hand photo into `assets/hand-phone.png` |
 | `tools/make_sfx.py` | Makes candidate sound effects with ElevenLabs, and installs the picked ones into `assets/sfx/` |
 | `tests/test_golden.py` | Re-renders StockMatcherAI's x2 and compares it with frames from the shipped video |
 | `tests/make_fixture.py`, `tests/fixture.job.json` | A made-up habit tracker with screenshots, a recording and an icon |
-| `tests/test_worker.py` | The worker's checks, without Supabase, including that a pack has three to five different hooks |
+| `tests/test_worker.py` | The worker's checks, without Supabase, including that a pack has three to five different hooks, and where a sample's files and a subscriber's go |
 | `tests/test_agents.py` | The director and the quality check, with a stand-in for Claude |
 | `tests/test_voice.py` | ElevenLabs calls: a 429 or a dropped connection is waited out and tried again |
 | `tests/test_captions.py` | Captions write the app's name where the voice was given its spoken spelling |
+| `tests/test_watermark.py` | A sample's videos and images are watermarked, with their sound and length, and the clean pack is left alone |
 | `tests/test_screens.py` | Tablet and desktop screenshots shown whole, and zooms moved off empty space |
 
 ## The job format

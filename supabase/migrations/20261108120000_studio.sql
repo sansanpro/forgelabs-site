@@ -5,17 +5,30 @@
 --
 -- Who can do what:
 --   the browser (authenticated)  reads and edits its own rows; queues work only through
---                                studio_queue(), which checks the free pack allowance, and asks
+--                                studio_queue(), which checks the pack allowance, and asks
 --                                where a job stands with studio_queue_status()
 --   the worker (service_role)    claims jobs with studio_claim_job() and reports back with
 --                                studio_finish_job() and studio_job_progress()
+--
+-- Plans: anyone can preview hooks without an account (studio-ai and studio-store, limited by
+-- site_try_allow()). An account gets free_packs samples: packs whose videos and images are
+-- watermarked (studio_jobs.watermark), with the clean files kept in the studio-clean bucket, which
+-- only the worker and the studio-files function can read. Clean packs are paid for one of two ways,
+-- both through Stripe (studio-billing, then stripe-webhook):
+--   one pack, $15    paid_packs goes up by one (studio_pack_paid), to spend on a new pack or on a
+--                    sample's clean files (studio_batches.unlocked); it doesn't expire
+--   a subscription   $30 a month for 5 packs or $49 for 10: while subscribed_until is in the
+--                    future, packs come out clean, up to plan_packs every 30 days, and every
+--                    earlier sample's clean files can be downloaded
+-- studio_queue() decides what pays for each pack, in that order: the subscription's month, a bought
+-- pack, the free sample. The owner can also set subscribed_until or paid_packs by hand.
 
 -- ── tables ──────────────────────────────────────────────────────────────────
 
 create table if not exists public.studio_accounts (
   id uuid primary key references auth.users(id) on delete cascade,
   email text,
-  free_packs int not null default 1,   -- beta allowance; raise it by hand to grant more
+  free_packs int not null default 1,   -- watermarked sample packs before subscribing; raise it by hand to grant more
   packs_used int not null default 0,
   is_admin boolean not null default false,
   ai_day date,
@@ -33,6 +46,12 @@ create table if not exists public.studio_projects (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.studio_accounts add column if not exists subscribed_until timestamptz;  -- clean files while in the future
+alter table public.studio_accounts add column if not exists plan_packs int not null default 10;  -- clean packs per 30 days while subscribed
+alter table public.studio_accounts add column if not exists paid_packs int not null default 0;  -- bought one at a time; never expire
+alter table public.studio_accounts add column if not exists stripe_customer text;      -- set by stripe-webhook
+alter table public.studio_accounts add column if not exists stripe_subscription text;  -- set by stripe-webhook
+create index if not exists studio_accounts_stripe on public.studio_accounts (stripe_customer);
 alter table public.studio_projects add column if not exists script jsonb not null default '{}'::jsonb;
 create index if not exists studio_projects_owner on public.studio_projects (owner, updated_at desc);
 
@@ -82,6 +101,8 @@ create table if not exists public.studio_batches (
   updated_at timestamptz not null default now()
 );
 create index if not exists studio_batches_project on public.studio_batches (project_id, created_at desc);
+-- A sample whose clean files were bought with one pack (studio_unlock_batch, studio_pack_paid)
+alter table public.studio_batches add column if not exists unlocked boolean not null default false;
 
 create table if not exists public.studio_jobs (
   id uuid primary key default gen_random_uuid(),
@@ -98,8 +119,23 @@ create table if not exists public.studio_jobs (
   finished_at timestamptz
 );
 alter table public.studio_jobs add column if not exists started_at timestamptz;  -- when a worker claimed it
+-- A sample: the worker watermarks the videos and images and keeps the clean files in studio-clean
+alter table public.studio_jobs add column if not exists watermark boolean not null default false;
+-- What paid for a pack: the subscription's month, a bought pack, or the free sample
+alter table public.studio_jobs add column if not exists paid_with text check (paid_with in ('plan', 'pack', 'sample'));
 create index if not exists studio_jobs_queue on public.studio_jobs (status, created_at);
 create index if not exists studio_jobs_batch on public.studio_jobs (batch_id, created_at desc);
+
+-- One-pack payments from Stripe, one row per Checkout session, so an event Stripe sends twice
+-- only counts once
+create table if not exists public.studio_payments (
+  session text primary key,
+  account uuid not null references auth.users(id) on delete cascade,
+  kind text not null check (kind in ('pack', 'unlock')),
+  batch uuid,
+  amount int,   -- cents
+  at timestamptz not null default now()
+);
 
 -- The workers seen lately, so the app can say when the renderer is off
 create table if not exists public.studio_workers (
@@ -132,9 +168,10 @@ alter table public.studio_hooks enable row level security;
 alter table public.studio_batches enable row level security;
 alter table public.studio_jobs enable row level security;
 alter table public.studio_workers enable row level security;   -- no policies: only the functions below touch it
+alter table public.studio_payments enable row level security;  -- no policies: only stripe-webhook writes it
 
 revoke all on public.studio_accounts, public.studio_projects, public.studio_assets, public.studio_hooks,
-  public.studio_batches, public.studio_jobs, public.studio_workers from anon, authenticated;
+  public.studio_batches, public.studio_jobs, public.studio_workers, public.studio_payments from anon, authenticated;
 
 grant select on public.studio_accounts to authenticated;
 grant select, insert, update, delete on public.studio_projects, public.studio_assets, public.studio_hooks to authenticated;
@@ -185,6 +222,8 @@ declare
   a public.studio_accounts;
   j public.studio_jobs;
   n int;
+  paid boolean;
+  pay text;   -- what pays for a pack: 'plan', 'pack' or 'sample'
 begin
   if auth.uid() is null then raise exception 'not_signed_in'; end if;
   if p_kind not in ('preview', 'pack') then raise exception 'bad_kind'; end if;
@@ -206,6 +245,7 @@ begin
   end if;
 
   select * into a from studio_accounts where id = auth.uid() for update;
+  paid := a.is_admin or coalesce(a.subscribed_until > now(), false);
   -- One account can't fill the queue: there is a single renderer, and everyone waits behind it
   if not a.is_admin and (select count(*) from studio_jobs
                           where owner = auth.uid() and status in ('queued', 'running')) >= 2 then
@@ -215,14 +255,28 @@ begin
     select count(*) into n from studio_jobs
       where owner = auth.uid() and kind = 'preview' and created_at > now() - interval '1 day';
     if n >= 40 and not a.is_admin then raise exception 'preview_limit'; end if;
-  else
-    if not a.is_admin and a.packs_used >= a.free_packs then raise exception 'no_packs_left'; end if;
+  -- A pack: the subscription's month first (its packs in the last 30 days, failed ones not
+  -- counted), then a bought pack, then the free sample, which is the only watermarked one
+  elsif paid and (a.is_admin or (select count(*) from studio_jobs
+                                  where owner = auth.uid() and paid_with = 'plan' and status <> 'failed'
+                                    and created_at > now() - interval '30 days') < a.plan_packs) then
+    pay := 'plan';
+  elsif a.paid_packs > 0 then
+    pay := 'pack';
+    update studio_accounts set paid_packs = paid_packs - 1 where id = auth.uid();
+  elsif not paid and a.packs_used < a.free_packs then
+    pay := 'sample';
     update studio_accounts set packs_used = packs_used + 1 where id = auth.uid();
-    update studio_batches set charged = true where id = p_batch;
+  elsif paid then
+    raise exception 'plan_packs_used';
+  else
+    raise exception 'no_packs_left';
   end if;
+  if pay in ('pack', 'sample') then update studio_batches set charged = true where id = p_batch; end if;
 
   update studio_batches set status = 'queued', error = null, updated_at = now() where id = p_batch;
-  insert into studio_jobs (batch_id, owner, kind) values (p_batch, auth.uid(), p_kind) returning * into j;
+  insert into studio_jobs (batch_id, owner, kind, watermark, paid_with)
+    values (p_batch, auth.uid(), p_kind, coalesce(pay = 'sample', false), pay) returning * into j;
   return j;
 end $$;
 
@@ -251,16 +305,23 @@ begin
     update studio_batches set result = p_result, status = 'done', error = null, updated_at = now() where id = j.batch_id;
   else
     update studio_batches set status = 'failed', error = p_error, updated_at = now() where id = j.batch_id;
-    -- a pack that failed doesn't count against the allowance
+    -- a pack that failed is given back: a bought pack, or the sample (a subscription's isn't counted)
     if j.kind = 'pack' and b.charged then
-      update studio_accounts set packs_used = greatest(0, packs_used - 1) where id = j.owner;
+      if j.paid_with = 'pack' then
+        update studio_accounts set paid_packs = paid_packs + 1 where id = j.owner;
+      else
+        update studio_accounts set packs_used = greatest(0, packs_used - 1) where id = j.owner;
+      end if;
       update studio_batches set charged = false where id = j.batch_id;
     end if;
   end if;
   return true;
 end $$;
 
-create or replace function public.studio_claim_job(p_worker text)
+-- A worker says what it can do in p_features. Only one that can watermark ('watermark') gets a
+-- sample, so a worker running older code never hands an account a clean pack it hasn't paid for.
+drop function if exists public.studio_claim_job(text);  -- the version before p_features
+create or replace function public.studio_claim_job(p_worker text, p_features text[] default '{}')
 returns setof public.studio_jobs language plpgsql security definer set search_path = public as $$
 declare
   j public.studio_jobs;
@@ -276,7 +337,8 @@ begin
   end loop;
 
   select * into j from studio_jobs
-   where status = 'queued' or (status = 'running' and locked_at < now() - interval '20 minutes')
+   where (status = 'queued' or (status = 'running' and locked_at < now() - interval '20 minutes'))
+     and (not watermark or 'watermark' = any(p_features))
    order by created_at
    limit 1
    for update skip locked;
@@ -324,6 +386,42 @@ begin
                     + case when j.kind = 'pack' then t_pack else t_preview end));
 end $$;
 
+-- ── one pack at a time ─────────────────────────────────────────────────────
+
+-- A one-pack payment, from stripe-webhook: onto the sample it was bought for (p_batch), or else a
+-- pack to spend later. Returns false when this Checkout session was already counted.
+create or replace function public.studio_pack_paid(p_session text, p_account uuid, p_batch uuid, p_amount int)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  insert into studio_payments (session, account, kind, batch, amount)
+  values (p_session, p_account, case when p_batch is null then 'pack' else 'unlock' end, p_batch, p_amount)
+  on conflict (session) do nothing;
+  if not found then return false; end if;
+  if p_batch is not null then
+    update studio_batches set unlocked = true where id = p_batch and owner = p_account and result ? 'clean';
+    if found then return true; end if;
+  end if;
+  insert into studio_accounts (id) values (p_account) on conflict (id) do nothing;
+  update studio_accounts set paid_packs = paid_packs + 1 where id = p_account;
+  return true;
+end $$;
+
+-- Spending a bought pack on a sample's clean files, from the Studio
+create or replace function public.studio_unlock_batch(p_batch uuid)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare
+  a public.studio_accounts;
+begin
+  if auth.uid() is null then raise exception 'not_signed_in'; end if;
+  select * into a from studio_accounts where id = auth.uid() for update;
+  if not found or a.paid_packs < 1 then raise exception 'no_paid_packs'; end if;
+  update studio_batches set unlocked = true
+   where id = p_batch and owner = auth.uid() and not unlocked and result ? 'clean';
+  if not found then raise exception 'not_found'; end if;
+  update studio_accounts set paid_packs = paid_packs - 1 where id = auth.uid();
+  return true;
+end $$;
+
 -- ── AI calls: a daily allowance per account ────────────────────────────────
 
 create or replace function public.studio_ai_allow()
@@ -345,11 +443,13 @@ begin
 end $$;
 
 revoke all on function public.studio_queue(uuid, text), public.studio_finish_job(uuid, boolean, jsonb, text, text),
-  public.studio_claim_job(text), public.studio_job_progress(uuid, text), public.studio_ai_allow(),
-  public.studio_queue_status(uuid), public.studio_handle_new_user() from public, anon, authenticated;
-grant execute on function public.studio_queue(uuid, text), public.studio_ai_allow(), public.studio_queue_status(uuid)
-  to authenticated;
-grant execute on function public.studio_finish_job(uuid, boolean, jsonb, text, text), public.studio_claim_job(text),
+  public.studio_claim_job(text, text[]), public.studio_job_progress(uuid, text), public.studio_ai_allow(),
+  public.studio_queue_status(uuid), public.studio_handle_new_user(), public.studio_pack_paid(text, uuid, uuid, int),
+  public.studio_unlock_batch(uuid) from public, anon, authenticated;
+grant execute on function public.studio_queue(uuid, text), public.studio_ai_allow(), public.studio_queue_status(uuid),
+  public.studio_unlock_batch(uuid) to authenticated;
+grant execute on function public.studio_pack_paid(text, uuid, uuid, int) to service_role;
+grant execute on function public.studio_finish_job(uuid, boolean, jsonb, text, text), public.studio_claim_job(text, text[]),
   public.studio_job_progress(uuid, text) to service_role;
 
 -- ── storage: uploads and finished packs, each user in their own folder ─────
@@ -362,6 +462,12 @@ on conflict (id) do update set public = false, file_size_limit = excluded.file_s
 
 insert into storage.buckets (id, name, public, file_size_limit)
 values ('studio-renders', 'studio-renders', false, 52428800)
+on conflict (id) do update set public = false;
+
+-- The clean files of samples. No policies on purpose: accounts can't read them, only the service
+-- role can (the worker writes them, studio-files signs them for a subscribed owner).
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('studio-clean', 'studio-clean', false, 52428800)
 on conflict (id) do update set public = false;
 
 drop policy if exists "studio uploads: read own" on storage.objects;

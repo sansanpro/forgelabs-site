@@ -7,3 +7,16 @@ verify_jwt = true
 
 [functions.studio-store]
 verify_jwt = true
+
+[functions.studio-files]
+verify_jwt = true
+
+[functions.site-contact]
+verify_jwt = true
+
+[functions.studio-billing]
+verify_jwt = true
+
+# Stripe signs its events instead of sending a Supabase token; the function checks the signature
+[functions.stripe-webhook]
+verify_jwt = false

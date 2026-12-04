@@ -1,5 +1,6 @@
-// The Studio's email-driven sign-in screens against a fake Supabase: resending a confirmation
-// link, asking for a password reset, and landing from the reset link to choose a new password.
+// The Studio's sign-in screens against a fake Supabase: showing the password, a sign-in link by
+// email, what the sign-up page says comes next, resending a confirmation link, asking for a
+// password reset, and landing from the reset link to choose a new password.
 //
 //   node tests/auth-flow.mjs
 import { chromium } from '@playwright/test';
@@ -26,8 +27,9 @@ await ctx.route(SB + '/**', route => {
   const req = route.request(), path = new URL(req.url()).pathname, method = req.method();
   if (method === 'OPTIONS') return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
   calls.push(`${method} ${path} ${req.postData() || ''}`);
+  if (path === '/auth/v1/settings') return json(route, 200, { external: { email: true, google: true } });
   if (path === '/auth/v1/token') return json(route, 400, { error_code: 'email_not_confirmed', msg: 'Email not confirmed' });
-  if (path === '/auth/v1/resend' || path === '/auth/v1/recover') return json(route, 200, {});
+  if (path === '/auth/v1/resend' || path === '/auth/v1/recover' || path === '/auth/v1/otp') return json(route, 200, {});
   if (path === '/auth/v1/user') return json(route, 200, USER);
   if (path.startsWith('/rest/v1/studio_accounts')) return json(route, 200, [{ id: USER.id, email: USER.email, free_packs: 1, packs_used: 0, is_admin: false }]);
   if (path.startsWith('/rest/v1/')) return json(route, 200, []);
@@ -38,14 +40,42 @@ const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) errors.push(what); };
 
-// 1. Signing in before confirming offers to send the link again
-await page.goto('http://forge.test/app/');
+// 0. Sign up says what happens next, and what happens to screenshots
+await page.goto('http://forge.test/app/#/signup');
+await page.waitForSelector('#a-pw');
+check(await page.locator('h1').innerText() === 'Create your account', 'the sign-up page has its own heading');
+check(/watermarked sample/.test(await page.locator('.auth .next').innerText()), 'sign-up says the first pack is a watermarked sample');
+check(/screenshots are only used to make your ads/.test(await page.locator('.auth').innerText()), 'sign-up says what happens to screenshots');
+check(!/free|no card/i.test(await page.locator('.auth').innerText()), 'sign-up makes no free or no-card promise');
+await page.waitForSelector('#a-google');
+check(await page.locator('#a-google').innerText() === 'Sign up with Google', 'sign-up offers Google');
+check(/\/auth\/v1\/authorize\?provider=google&redirect_to=http%3A%2F%2Fforge\.test%2Fapp%2F$/.test(await page.getAttribute('#a-google', 'href')),
+  'Google sign-up goes through Supabase and comes back to the Studio');
+
+// 1. The password can be shown; signing in before confirming offers to send the link again
+await page.goto('http://forge.test/app/#/signin');
+await page.waitForSelector('#a-pw');
+await page.waitForSelector('#a-google');
+check(await page.locator('#a-google').innerText() === 'Continue with Google', 'sign-in offers Google too');
 await page.fill('#a-email', USER.email);
 await page.fill('#a-pw', 'a long password');
+await page.click('#a-show');
+check(await page.getAttribute('#a-pw', 'type') === 'text' && await page.locator('#a-show').innerText() === 'Hide', 'Show reveals the password');
+await page.click('#a-show');
+check(await page.getAttribute('#a-pw', 'type') === 'password', 'Hide covers it again');
 await page.click('button[type=submit]');
 await page.click('#a-resend');
 await page.waitForFunction(() => /Sent\./.test(document.getElementById('a-err').textContent));
 check(calls.some(c => c.startsWith('POST /auth/v1/resend') && c.includes('"type":"signup"') && c.includes(USER.email)), 'resend sends a new confirmation link');
+
+// 1b. A sign-in link by email instead of a password
+await page.fill('#a-email', '');
+await page.click('#a-magic');
+check(/Enter your email first/.test(await page.locator('#a-err').innerText()), 'the sign-in link needs an email first');
+await page.fill('#a-email', USER.email);
+await page.click('#a-magic');
+await page.waitForFunction(() => /sent a sign-in link/.test(document.querySelector('.auth [role=status]')?.textContent || ''));
+check(calls.some(c => c.startsWith('POST /auth/v1/otp') && c.includes(USER.email) && c.includes('"create_user":true')), 'the sign-in link is asked for');
 
 // 2. Forgot password emails a link
 await page.click('#a-forgot');

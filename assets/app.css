@@ -2,7 +2,7 @@
    denser layout. */
 :root{
   --paper:#0C0806; --paper-2:#120C08; --card:#17100A; --card-2:#1E150E;
-  --ink:#FBF7F0; --body:#CFC5B8; --muted:#9A9084; --steel:#9BA5B4;
+  --ink:#FBF7F0; --body:#CFC5B8; --muted:#B3A99C; --steel:#9BA5B4;
   --ember:#FF7A2E; --ember-tx:#FF8A3D; --ember-lb:#1A0D05;
   --ember-wash:rgba(255,122,46,.10); --ember-line:rgba(255,122,46,.32);
   --line:rgba(233,226,215,.12); --line-2:rgba(233,226,215,.06);
@@ -39,7 +39,7 @@ label{display:block; font-size:12.5px; font-weight:600; color:var(--body); margi
 input,select,textarea{width:100%; padding:9px 11px; border-radius:6px; border:1px solid var(--line);
   background:#100A06; color:var(--ink); font:400 14px Inter,sans-serif}
 textarea{min-height:90px; resize:vertical; line-height:1.5}
-input::placeholder,textarea::placeholder{color:#7E7468}
+input::placeholder,textarea::placeholder{color:#9A9084}
 input[type=checkbox],input[type=radio]{width:auto; accent-color:var(--ember)}
 input[type=color]{height:40px; padding:3px 4px; cursor:pointer}
 .field{margin-bottom:13px}
@@ -335,3 +335,43 @@ details.earlier .batch{margin:10px 0 0}
   .kv{grid-template-columns:90px 1fr}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ── sign-in extras, the try page, samples and subscribing ── */
+.pwrap{position:relative}
+.pwrap input{padding-right:64px}
+.pwrap .btn{position:absolute; right:6px; top:50%; transform:translateY(-50%)}
+.auth .next{margin:8px 0 0; color:var(--body); line-height:1.5}
+.auth .or{margin:12px 0 0; text-align:center}
+.switch a{color:var(--ember-tx)}
+.tiers{list-style:none; margin:22px 0 0; padding:18px 0 0; border-top:1px solid var(--line-2); display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px; font-size:13.5px; line-height:1.5}
+.tiers b{display:block; margin-bottom:3px}
+.tiers b{color:var(--ink); font-weight:600}
+.tiers span{color:var(--body)}
+.hook.ro{cursor:pointer}
+.hook.ro:hover{border-color:var(--line)}
+p.htext{margin:2px 0 0; padding:0}
+.hook .rw{margin:6px 0 0}
+.banner.sample{border-color:rgba(242,196,109,.45); background:rgba(242,196,109,.08)}
+.subscribe ul{margin:10px 0 14px; padding-left:20px; line-height:1.7}
+.subscribe h1{font-size:24px; margin-bottom:10px}
+.top .btn.small{margin-right:6px}
+@media(max-width:640px){ .tiers{grid-template-columns:1fr; gap:12px} }
+/* Google's sign-in button, dark theme (developers.google.com/identity/branding-guidelines) */
+.btn.google{display:flex; align-items:center; justify-content:center; gap:10px; width:100%; margin-top:16px; padding:10px 14px;
+  background:#131314; border:1px solid #8E918F; color:#E3E3E3; font:500 14px Roboto,Inter,sans-serif; text-decoration:none}
+.btn.google:hover{background:#1f1f20; border-color:#8E918F}
+.btn.google .g{width:18px; height:18px; flex:none}
+.divider{display:flex; align-items:center; gap:10px; margin:16px 0 0}
+.divider::before,.divider::after{content:""; flex:1; height:1px; background:var(--line)}
+.subscribe .row + p.muted{margin-top:12px}
+.plancards{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:16px 0 18px}
+.plancard{display:flex; flex-direction:column; gap:6px; padding:16px; border:1px solid var(--line); border-radius:10px; background:var(--card-2)}
+.plancard.hl{border-color:var(--ember-line)}
+.plancard.cur{border-color:var(--good)}
+.plancard h3{font-size:16px}
+.plancard .amt{font:700 28px Archivo,Inter,sans-serif; color:var(--ink); margin:2px 0 4px; letter-spacing:-.02em}
+.plancard .amt small{font:500 13px Inter,sans-serif; color:var(--muted)}
+.plancard p.small{margin:0; flex:1}
+.plancard .btn{margin-top:10px; align-self:flex-start}
+.banner .unlock{margin-top:10px}
+@media(max-width:760px){ .plancards{grid-template-columns:1fr} }

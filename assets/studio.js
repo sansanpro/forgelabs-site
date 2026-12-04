@@ -11,7 +11,6 @@
 
   var URL_ = "https://cuijqoorjgvlyiyizgxi.supabase.co";
   var ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN1aWpxb29yamd2bHlpeWl6Z3hpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQxNTUwMjMsImV4cCI6MjEwOTczMTAyM30.jwsfTktibmwUHKj3Gn6Ulk-TQJv__xczdQ5VgQvbXx8";
-  var SUPPORT = "hassan@forgelaboratory.net";
   var MAX_HOOKS = 5, MAX_ASSETS = 30, MAX_BYTES = 50 * 1024 * 1024;
 
   /* The worker accepts only these voices (engine/worker.py VOICES) */
@@ -70,7 +69,10 @@
   };
   var ERRORS = {
     not_signed_in: "Sign in again.",
-    no_packs_left: "You've used your free pack. Email " + SUPPORT + " during the beta and we'll add more.",
+    no_packs_left: "You've made your sample pack. Subscribe to make packs without the watermark.",
+    plan_packs_used: "You've made this month's packs. Write to us through the contact page if you need more.",
+    not_subscribed: "The clean files come with a subscription.",
+    try_limit: "That's a few tries today. Create an account to keep going, and your hooks come with you.",
     preview_limit: "That's 40 previews today. Previews reset tomorrow.",
     already_queued: "That pack is already queued.",
     too_many_queued: "You already have two renders waiting. Start this one when one of them is done.",
@@ -100,7 +102,8 @@
     session: null, account: null, projects: [], project: null, assets: [], hooks: [], batches: [], jobs: {}, queue: {},
     step: "app", urls: {}, poll: null, ai: undefined, playing: null, ack: false, saveT: null,
     importing: {}, manual: {}, prefilled: {}, checking: {}, seen: {}, writing: false, refreshLater: false,
-    panel: null, adv: false, earlier: false, pv: null, batchId: null
+    panel: null, adv: false, earlier: false, pv: null, batchId: null,
+    try: null, clean: {}, planUsed: 0, providers: null
   };
   var root = document.getElementById("root");
 
@@ -141,8 +144,8 @@
     }
     return JSON.stringify(v);
   }
-  function brief() { return (S.project && S.project.brief) || {}; }
-  function script() { return (S.project && S.project.script) || {}; }
+  function brief() { return (S.project && S.project.brief) || (S.try && S.try.brief) || {}; }
+  function script() { return (S.project && S.project.script) || (S.try && S.try.script) || {}; }
 
   /* ── session and API ─────────────────────────────────────────── */
   function loadSession() {
@@ -172,10 +175,10 @@
   }
   function authed(url, opts, retried) {
     opts = opts || {};
-    var h = Object.assign({ apikey: ANON, Authorization: "Bearer " + (S.session && S.session.access_token),
+    var h = Object.assign({ apikey: ANON, Authorization: "Bearer " + (S.session ? S.session.access_token : ANON),
                             "Content-Type": "application/json" }, opts.headers || {});
     return fetch(url, Object.assign({}, opts, { headers: h })).then(function (r) {
-      if (r.status === 401 && !retried) {
+      if (r.status === 401 && !retried && S.session) {
         return refresh().then(function (ok) {
           if (ok) return authed(url, opts, true);
           signOut(); throw new Error("Your session ended. Sign in again.");
@@ -232,7 +235,19 @@
   function link(bucket, path) { var c = S.urls[bucket + ":" + path]; return c ? c.url : ""; }
 
   function loadAccount() {
-    return restJson("studio_accounts?select=*").then(function (a) { S.account = a[0] || null; });
+    return restJson("studio_accounts?select=*").then(function (a) {
+      S.account = a[0] || null;
+      if (!paid() || S.account.is_admin) return;
+      /* The subscription's packs in the last 30 days (studio_queue() counts them the same way) */
+      var since = new Date(Date.now() - 30 * 864e5).toISOString();
+      return restJson("studio_jobs?select=id&paid_with=eq.plan&status=neq.failed&created_at=gt." + encodeURIComponent(since))
+        .then(function (d) { S.planUsed = d.length; }, function () { S.planUsed = 0; });
+    });
+  }
+  /* A subscription: packs come out clean, and earlier samples' clean files can be downloaded */
+  function paid() {
+    var a = S.account;
+    return !!a && (a.is_admin || (!!a.subscribed_until && Date.parse(a.subscribed_until) > Date.now()));
   }
   function loadProjects() {
     return restJson("studio_projects?select=id,name,updated_at,brief&order=updated_at.desc").then(function (d) { S.projects = d; });
@@ -283,7 +298,19 @@
   function packsLeft() {
     var a = S.account;
     if (!a) return 0;
-    return a.is_admin ? Infinity : Math.max(0, a.free_packs - a.packs_used);
+    if (a.is_admin) return Infinity;
+    return monthLeft() + (a.paid_packs || 0) + (paid() ? 0 : Math.max(0, a.free_packs - a.packs_used));
+  }
+  function monthLeft() { var a = S.account; return a && paid() ? Math.max(0, (a.plan_packs || 0) - S.planUsed) : 0; }
+  /* What the next pack uses, as studio_queue() decides it: the subscription's month, then a bought
+     pack, then the free sample (the only watermarked one). null when nothing's left. */
+  function nextPack() {
+    var a = S.account;
+    if (!a) return null;
+    if (a.is_admin || monthLeft() > 0) return "plan";
+    if (a.paid_packs > 0) return "pack";
+    if (!paid() && a.packs_used < a.free_packs) return "sample";
+    return null;
   }
 
   function signOut() {
@@ -296,23 +323,42 @@
   /* ── sign in ─────────────────────────────────────────────────── */
   function renderAuth(mode, notice) {
     if (mode === "forgot" || mode === "reset") { renderPassword(mode, notice); return; }
-    var up = mode === "signup";
+    var up = mode === "signup", t = loadTry();
     root.innerHTML =
       '<div class="auth"><a class="brand" href="/"><i></i>ForgeLabs <span class="sub">App Ad Studio</span></a><div class="card">' +
-      "<h1>" + (up ? "Make your first ads free" : "Sign in") + "</h1>" +
+      "<h1>" + (up ? "Create your account" : "Sign in") + "</h1>" +
+      (up ? '<p class="small next">' + (t ? "Next, the Studio sets up " + esc(t.name || "your app") + " with your hooks. " : "Next, paste your store link. ") +
+        "Your first pack is a watermarked sample to watch and share. The clean files come with a subscription.</p>" : "") +
       (notice ? '<p class="small muted" role="status">' + esc(notice) + "</p>" : "") +
+      '<div id="a-oauth"></div>' +
       '<form id="authf" style="margin-top:16px" novalidate>' +
       '<div class="field"><label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required></div>' +
-      '<div class="field"><label for="a-pw">Password</label><input id="a-pw" type="password" autocomplete="' +
-      (up ? "new-password" : "current-password") + '" required minlength="10">' +
-      (up ? '<div class="hint">At least 10 characters.</div>' : '<div class="hint"><button type="button" class="btn link small" id="a-forgot">Forgot your password?</button></div>') + "</div>" +
-      (up ? '<p class="small muted">By creating an account you agree to the <a href="/terms/">terms</a> and <a href="/privacy/">privacy policy</a>.</p>' : "") +
+      pwField("Password", up ? "new-password" : "current-password",
+        up ? "At least 10 characters." : '<button type="button" class="btn link small" id="a-forgot">Forgot your password?</button>') +
+      (up ? '<p class="small muted">Your screenshots are only used to make your ads. They\'re stored privately, never used to train AI, and you can delete them at any time.</p>' +
+            '<p class="small muted">By creating an account you agree to the <a href="/terms/">terms</a> and <a href="/privacy/">privacy policy</a>.</p>' : "") +
       '<button class="btn pri" style="width:100%" type="submit">' + (up ? "Create account" : "Sign in") + "</button>" +
-      '<div class="err" id="a-err" role="alert"></div></form></div>' +
+      '<div class="err" id="a-err" role="alert"></div>' +
+      '<p class="or small"><button type="button" class="btn link small" id="a-magic">Email me a sign-in link instead</button></p></form></div>' +
       '<div class="switch">' + (up ? "Already have an account? " : "New here? ") +
-      '<button type="button" id="a-switch">' + (up ? "Sign in" : "Create an account") + "</button></div></div>";
-    document.getElementById("a-switch").onclick = function () { renderAuth(up ? "signin" : "signup"); };
+      '<button type="button" id="a-switch">' + (up ? "Sign in" : "Create an account") + "</button></div>" +
+      '<p class="switch"><a href="#/">' + (t ? "Back to your hooks" : "Preview your hooks without an account") + "</a></p></div>";
+    wirePw();
+    oauth(up);
+    document.getElementById("a-switch").onclick = function () { location.hash = up ? "#/signin" : "#/signup"; };
     if (!up) document.getElementById("a-forgot").onclick = function () { renderAuth("forgot"); };
+    /* A magic link signs in, or signs up an address that has no account yet */
+    document.getElementById("a-magic").onclick = function () {
+      var email = val("a-email"), err = document.getElementById("a-err"), btn = this;
+      err.textContent = "";
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = "Enter your email first, and we'll send the link there."; document.getElementById("a-email").focus(); return; }
+      btn.disabled = true;
+      authCall("otp", { email: email, create_user: true }).then(function (r) {
+        btn.disabled = false;
+        if (r.ok) { renderAuth(mode, "We've sent a sign-in link to " + email + ". Open it on this device" + (t ? " to keep your hooks." : ".")); return; }
+        err.textContent = r.data.msg || "Wait a minute, then try again.";
+      }).catch(function () { btn.disabled = false; err.textContent = "We couldn't reach the server. Try again."; });
+    };
     document.getElementById("authf").onsubmit = function (e) {
       e.preventDefault();
       var email = val("a-email"), pw = document.getElementById("a-pw").value, err = document.getElementById("a-err");
@@ -325,7 +371,7 @@
         btn.disabled = false;
         if (up && r.ok && window.flVisit) window.flVisit("signup");
         if (r.ok && r.data.access_token) { saveSession(r.data); boot(); return; }
-        if (up && r.ok) { renderAuth("signin", "Check your email to confirm your account, then sign in."); return; }
+        if (up && r.ok) { renderAuth("signin", "Check your email to confirm your account, then sign in" + (t ? " on this device to keep your hooks." : ".")); return; }
         var m = r.data.msg || r.data.error_description || r.data.message;
         if (r.data.error_code === "invalid_credentials") m = "That email and password don't match.";
         if (r.data.error_code === "user_already_exists") m = "That email already has an account. Sign in instead.";
@@ -346,6 +392,42 @@
     };
   }
 
+  /* Google sign-in, shown once it's switched on in Supabase Auth (supabase/auth-google.mjs). Google
+     sends people back to /app/ with the session in the link, which fromLink reads, as for email links. */
+  var GOOGLE_G = '<svg class="g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>' +
+    '<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>' +
+    '<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>' +
+    '<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+  function providers() {
+    if (!S.providers) S.providers = fetch(URL_ + "/auth/v1/settings", { headers: { apikey: ANON } })
+      .then(function (r) { return r.ok ? r.json() : {}; }).then(function (d) { return d.external || {}; }, function () { return {}; });
+    return S.providers;
+  }
+  function oauth(up) {
+    providers().then(function (p) {
+      var box = document.getElementById("a-oauth");
+      if (!p.google || !box) return;
+      var to = URL_ + "/auth/v1/authorize?provider=google&redirect_to=" + encodeURIComponent(location.origin + "/app/");
+      box.innerHTML = '<a class="btn google" id="a-google" href="' + esc(to) + '">' + GOOGLE_G + (up ? "Sign up with Google" : "Continue with Google") + "</a>" +
+        '<p class="divider small muted"><span>or with your email</span></p>';
+    });
+  }
+  /* A password box with a button that shows what's typed */
+  function pwField(label, auto, hint) {
+    return '<div class="field"><label for="a-pw">' + label + '</label><div class="pwrap"><input id="a-pw" type="password" autocomplete="' + auto +
+      '" required minlength="10"><button type="button" class="btn link small" id="a-show" aria-pressed="false" aria-controls="a-pw">Show</button></div>' +
+      '<div class="hint">' + hint + "</div></div>";
+  }
+  function wirePw() {
+    var b = document.getElementById("a-show");
+    if (b) b.onclick = function () {
+      var pw = document.getElementById("a-pw"), on = pw.type === "password";
+      pw.type = on ? "text" : "password";
+      b.textContent = on ? "Hide" : "Show";
+      b.setAttribute("aria-pressed", String(on));
+    };
+  }
+
   /* "forgot" emails a reset link; "reset" is where that link lands, already signed in */
   function renderPassword(mode, notice) {
     var forgot = mode === "forgot";
@@ -355,10 +437,11 @@
       '<p class="small muted" role="status" id="a-note">' + esc(notice || (forgot ? "We'll email you a link to choose a new one." : "")) + "</p>" +
       '<form id="authf" style="margin-top:16px" novalidate>' +
       (forgot ? '<div class="field"><label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required></div>'
-              : '<div class="field"><label for="a-pw">New password</label><input id="a-pw" type="password" autocomplete="new-password" required minlength="10"><div class="hint">At least 10 characters.</div></div>') +
+              : pwField("New password", "new-password", "At least 10 characters.")) +
       '<button class="btn pri" style="width:100%" type="submit">' + (forgot ? "Email me a link" : "Save and continue") + "</button>" +
       '<div class="err" id="a-err" role="alert"></div></form></div>' +
       (forgot ? '<div class="switch"><button type="button" id="a-switch">Back to sign in</button></div>' : "") + "</div>";
+    wirePw();
     if (forgot) document.getElementById("a-switch").onclick = function () { renderAuth("signin"); };
     document.getElementById("authf").onsubmit = function (e) {
       e.preventDefault();
@@ -391,19 +474,274 @@
 
   /* ── shell ───────────────────────────────────────────────────── */
   function shell(inner) {
-    var left = packsLeft();
     root.innerHTML = '<header class="top"><a class="brand" href="/"><i></i>ForgeLabs <span class="sub">App Ad Studio</span></a>' +
       '<a class="tab' + (S.project ? "" : " on") + '" href="#/">Your apps</a>' +
       '<span class="spacer"></span>' +
-      (S.account ? '<span class="small muted packs">' + (left === Infinity ? "Unlimited packs" : left + " free pack" + (left === 1 ? "" : "s") + " left") + "</span>" : "") +
+      (S.account ? '<span class="small muted packs">' + esc(packsText()) + "</span>" : "") +
+      (S.account && !S.account.is_admin ? '<a class="btn small" href="#/subscribe">' + (paid() ? "Plans" : "Get clean files") + "</a>" : "") +
       '<button class="btn link" id="signout" type="button">Sign out</button></header>' +
       "<main>" + inner + "</main>";
     document.getElementById("signout").onclick = signOut;
   }
+  /* "4 of 5 packs left this month, 1 bought", "1 sample pack left", ... for the header */
+  function packsText() {
+    var a = S.account, parts = [], n = function (k, what) { return k + " " + what + (k === 1 ? "" : "s"); };
+    if (a.is_admin) return "Unlimited packs";
+    if (paid()) parts.push(monthLeft() + " of " + n(a.plan_packs, "pack") + " left this month");
+    if (a.paid_packs > 0) parts.push(paid() ? a.paid_packs + " bought" : n(a.paid_packs, "pack"));
+    if (!paid() && a.free_packs - a.packs_used > 0) parts.push(n(a.free_packs - a.packs_used, "sample pack") + " left");
+    return parts.join(", ") || "No packs left";
+  }
   function setupNeeded() {
     shell('<div class="card"><h1>The Studio is being set up</h1><p class="muted" style="margin-top:10px">' +
-      "Your account works, but the Studio's database isn't switched on yet. Try again soon, or email " +
-      '<a href="mailto:' + SUPPORT + '">' + SUPPORT + "</a>.</p></div>");
+      "Your account works, but the Studio's database isn't switched on yet. Try again soon, or " +
+      '<a href="/contact/">write to us</a>.</p></div>');
+  }
+
+  /* ── try it without an account ─────────────────────────────────── */
+  /* A store link gives five hooks with their claim checks and the ad's first second over the app's
+     own screen, through studio-store and studio-ai with the site's public key (a few tries a day per
+     visitor). Nothing is rendered or kept on our side: the try stays in this browser (fl_try) for a
+     week, so its hooks come along when the visitor creates an account (fromTry). */
+  var SAMPLE_APP = "https://apps.apple.com/us/app/stockmatcherai/id6758280940";
+  /* The ways to pay, as the pricing section shows them. studio-billing has the Stripe prices, and
+     studio_queue() and studio_accounts.plan_packs enforce the packs. */
+  var PLANS = [
+    { id: "pack", name: "One pack", price: "$15", per: "once", packs: 1,
+      say: "One pack of three to five videos without the watermark. Spend it on a new pack, or on a sample's clean files. It doesn't expire." },
+    { id: "starter", name: "Starter", price: "$30", per: "a month", packs: 5,
+      say: "5 packs a month, up to 25 videos, without the watermark, and every sample clean. $6 a pack." },
+    { id: "pro", name: "Pro", price: "$49", per: "a month", packs: 10,
+      say: "10 packs a month, up to 50 videos, without the watermark, and every sample clean. $4.90 a pack." }
+  ];
+  function planOf(packs) { return PLANS.filter(function (x) { return x.packs === packs && x.id !== "pack"; })[0]; }
+  var TRY_STEPS = [["listing", "Reading your store listing"], ["hooks", "Writing five hooks, one per angle"], ["check", "Checking every claim"]];
+  function loadTry() {
+    try {
+      var t = JSON.parse(localStorage.getItem("fl_try") || "null");
+      if (t && t.at > Date.now() - 7 * 864e5) return t;
+      localStorage.removeItem("fl_try");
+    } catch (e) { /* a private window keeps nothing */ }
+    return null;
+  }
+  function keepTry(t) {
+    try {
+      localStorage.setItem("fl_try", JSON.stringify({ url: t.url, name: t.brief.name, brief: t.brief, accent: t.script.theme.accent,
+        shots: t.shots, at: Date.now(), hooks: t.hooks.map(function (h) { return { category: h.category, text: h.text, benefit: h.benefit, checks: h.checks }; }) }));
+    } catch (e) { /* the hooks just don't carry over */ }
+  }
+  function dropTry() { try { localStorage.removeItem("fl_try"); } catch (e) { /* nothing kept */ } }
+  function tryHook(id) { return S.try && S.try.hooks.filter(function (h) { return h.id === id; })[0]; }
+  /* The page without an account: sign in and sign up instead of the account's tabs */
+  function outside(inner) {
+    root.innerHTML = '<header class="top"><a class="brand" href="/"><i></i>ForgeLabs <span class="sub">App Ad Studio</span></a>' +
+      '<span class="spacer"></span><a class="btn link" href="#/signin">Sign in</a><a class="btn small" href="#/signup">Create an account</a></header>' +
+      "<main>" + inner + "</main>";
+  }
+  /* What's free and what isn't, in three lines */
+  function plansHtml() {
+    return '<ol class="tiers"><li><b>Preview</b><span>Five hooks, their claim checks and your ad\'s first second, here, without an account.</span></li>' +
+      "<li><b>Sample</b><span>With an account: a pack of three to five videos with your voiceover, captions and images, watermarked.</span></li>" +
+      "<li><b>Clean files</b><span>$15 for a pack, or $30 a month for 5 packs, or $49 for 10. Your sample comes clean too.</span></li></ol>";
+  }
+  function renderTry() {
+    S.project = null;
+    var t = S.try;
+    if (!t) {
+      var kept = loadTry();
+      if (kept && kept.shots) {
+        t = S.try = { url: kept.url, brief: kept.brief || { name: kept.name }, script: defaults({}), shots: kept.shots, done: {}, finished: true,
+          hooks: (kept.hooks || []).map(function (h, i) { return Object.assign({ id: "try" + i }, h); }) };
+        if (kept.accent) t.script.theme.accent = kept.accent;
+      }
+    }
+    if (!t) {
+      outside('<div class="card flow start try"><h1>See your ad before you sign up</h1>' +
+        '<p class="muted">Paste your App Store or Google Play link. In about a minute you get five hooks, each checked for claims ad platforms reject, and the first second of your ad over your own screen. No account needed.</p>' +
+        '<div class="row nowrap-row"><input id="start-link" type="url" inputmode="url" placeholder="https://apps.apple.com/us/app/…" autocomplete="off" aria-label="Your store link">' +
+        '<button class="btn pri" id="start-go" type="button">Show my hooks</button></div>' +
+        '<div class="hint" id="start-status" role="status"></div>' +
+        '<p class="small muted">No link to hand? <button class="btn link small" id="try-sample" type="button">Try it with StockMatcherAI</button></p>' +
+        '<p class="small muted">Not in a store yet? <a href="#/signup">Create an account</a> and upload your screenshots.</p>' + plansHtml() + "</div>");
+      wireStart(startTry);
+      document.getElementById("try-sample").onclick = function () { document.getElementById("start-link").value = SAMPLE_APP; startTry(SAMPLE_APP); };
+      return;
+    }
+    if (!t.finished) {
+      outside('<div class="card flow importing"><h2>' + (t.failed ? "That didn't work" : "Reading " + esc(t.brief.name || "your listing")) + "</h2>" +
+        '<ol class="stages">' + TRY_STEPS.map(function (x) {
+          var done = t.done[x[0]], on = !done && !t.failed && t.on === x[0];
+          return '<li class="' + (done ? "done" : on ? "on" : "") + '">' + (on ? '<span class="spin" aria-hidden="true"></span> ' : "") + esc(x[1]) + "</li>";
+        }).join("") + "</ol>" +
+        (t.failed ? '<p class="small bad" role="alert">' + esc(t.error) + '</p><p><button class="btn" id="try-again" type="button">Try another link</button></p>'
+                  : '<p class="small muted">About a minute.</p>') + "</div>");
+      if (t.failed) document.getElementById("try-again").onclick = function () { S.try = null; renderTry(); };
+      return;
+    }
+    var name = esc(t.brief.name || "your app");
+    outside('<div class="review"><div class="rv-main">' +
+      '<div class="card flow"><h2>Hooks for ' + name + "</h2>" +
+      '<p class="muted small">Each video in a pack opens with a different hook, so the pack shows which one works. Tap one to see it over your first screen.</p>' +
+      '<div id="h-list">' + (t.hooks.length ? t.hooks.map(tryCard).join("") : '<p class="small muted">No hooks this time. Try again in a minute.</p>') + "</div></div>" +
+      '<div class="card flow go"><h2>Make the video</h2>' +
+      '<p class="small">Create an account and the Studio sets ' + name + " up with these hooks, writes the script and renders a sample pack: a video for each hook with your voiceover and captions, plus images, ad copy and a test plan.</p>" +
+      '<p class="small muted">The sample is watermarked so you can watch it and share it. The clean files come with a subscription.</p>' +
+      '<div class="row"><a class="btn pri big" href="#/signup">Create an account</a><a class="btn" href="#/signin">Sign in</a>' +
+      '<button class="btn link small" id="try-new" type="button">Try another app</button></div></div></div>' +
+      '<aside class="rv-side"><div class="pv"><canvas id="pv" width="540" height="960" role="img" aria-label="Preview: the hook over your app\'s first screen"></canvas></div>' +
+      '<p class="small muted" id="pv-cap"></p></aside></div>');
+    root.querySelectorAll("[data-pv]").forEach(function (el) { el.onclick = function () { preview(tryHook(el.getAttribute("data-pv"))); }; });
+    document.getElementById("try-new").onclick = function () { dropTry(); S.try = null; S.pv = null; renderTry(); };
+    preview(tryHook(S.pv) || t.hooks.filter(function (h) { return verdict(h).level !== "block"; })[0] || t.hooks[0]);
+  }
+  function tryCard(h) {
+    var v = verdict(h);
+    var why = v.reasons.length ? "<ul>" + v.reasons.map(function (r) { return '<li class="' + r[0] + '">' + esc(r[1]) + "</li>"; }).join("") + "</ul>" : "";
+    return '<div class="hook ro' + (S.pv === h.id ? " pv" : "") + '" data-card="' + esc(h.id) + '" data-pv="' + esc(h.id) + '" role="button" tabindex="0">' +
+      '<div class="grow"><div class="hmeta"><span class="angle">' + esc(angleLabel(h.category)) + "</span>" + badge(v) + "</div>" +
+      '<p class="htext">' + esc(h.text) + '</p><div class="lint">' + why + "</div>" +
+      (v.rewrite ? '<p class="small muted rw">A rewrite that would pass: “' + esc(v.rewrite) + "”</p>" : "") + "</div></div>";
+  }
+  function startTry(url) {
+    var t = S.try = { url: url, on: "listing", done: {}, brief: {}, script: defaults({}), hooks: [], shots: [] };
+    var show = function () { if (S.try === t && !S.session) renderTry(); };
+    var forAi = function () { return Object.assign({}, t.brief, { platforms: (t.brief.platforms || []).join(", ") }); };
+    S.pv = null;
+    show();
+    return fn("studio-store", { url: url }).then(function (r) {
+      if (!r.ok) throw new Error(errText(r.data.error, "Couldn't read that listing. Check the link and try again."));
+      t.brief = listingBrief({}, r.data, url);
+      t.done.listing = true; t.on = "hooks"; show();
+      return Promise.all([storeShots(r.data.screenshots || [], STORE_SHOTS), r.data.icon ? iconColour(r.data.icon) : null]);
+    }).then(function (got) {
+      t.shots = got[0].map(function (f) { return f.src; });
+      if (got[1]) t.script.theme.accent = got[1];
+      return aiCall({ action: "suggest_angles", brief: forAi(), screen_urls: t.shots }, "");
+    }).then(function (d) {
+      t.hooks = (d.hooks || []).map(function (h, i) { return { id: "try" + i, category: h.angle, text: h.text, benefit: h.benefit || "", checks: [] }; });
+      t.done.hooks = true; t.on = "check"; show();
+      if (!t.hooks.length) return null;
+      return aiCall({ action: "check_hooks", brief: forAi(), hooks: t.hooks.map(function (h) { return h.text; }) }, "").catch(function () { return null; });
+    }).then(function (d) {
+      var res = (d && d.results) || [];
+      t.hooks.forEach(function (h, i) { var x = res.filter(function (y) { return y.text === h.text; })[0] || res[i]; if (x) h.checks = [x]; });
+      t.done.check = t.finished = true;
+      keepTry(t); show();
+    }).catch(function (e) {
+      t.failed = true;
+      t.error = e.code === "ai_unavailable" ? "The hook writer is off right now. Create an account to write your own hooks, or try again later."
+        : e.message || "Couldn't read that listing.";
+      show();
+    });
+  }
+  /* A visitor who tried the Studio, then signed in: their app starts with the hooks they saw */
+  function fromTry(t) {
+    dropTry();
+    newProject({ store_url: t.url }).then(function (p) {
+      S.importing[p.id] = { url: t.url, seed: t.hooks };
+      location.hash = "#/app/" + p.id + "/app";
+    }).catch(fail);
+  }
+
+  /* ── subscribing ──────────────────────────────────────────────── */
+  /* Stripe Checkout through studio-billing. stripe-webhook switches the account over once Stripe says
+     it's paid, so the page Stripe sends people back to (#/subscribe/done) waits for that. Until
+     Stripe is connected (studio-billing answers 503), asking emails the owner instead (site-contact). */
+  function renderPlan(back) {
+    S.project = null;
+    var a = S.account || {}, cur = paid() && !a.is_admin ? planOf(a.plan_packs) : null;
+    if (back && !paid()) {
+      shell('<div class="card flow subscribe"><h1>Thanks</h1><p><span class="spin" aria-hidden="true"></span> Confirming your payment with Stripe…</p></div>');
+      var tries = 0;
+      var wait = function () {
+        loadAccount().then(function () {
+          if (paid()) { renderPlan(); toast("You're subscribed."); return; }
+          if (++tries < 20) { setTimeout(function () { if (location.hash === "#/subscribe/done") wait(); }, 2000); return; }
+          shell('<div class="card flow subscribe"><h1>Almost there</h1><p>Stripe hasn\'t confirmed your payment yet. Reload this page in a minute. ' +
+            'If it still says this, <a href="/contact/">write to us</a> and we\'ll sort it out.</p></div>');
+        }).catch(fail);
+      };
+      wait();
+      return;
+    }
+    var card = function (pl) {
+      var mine = cur && cur.id === pl.id, other = cur && pl.id !== "pack";
+      return '<div class="plancard' + (pl.id === "pro" ? " hl" : "") + (mine ? " cur" : "") + '"><h3>' + esc(pl.name) + "</h3>" +
+        '<p class="amt">' + esc(pl.price) + "<small> " + esc(pl.per) + "</small></p><p class=\"small\">" + esc(pl.say) + "</p>" +
+        (mine ? '<p class="small good">Your plan</p>'
+          : other ? '<button class="btn" type="button" data-manage>Switch to ' + esc(pl.name) + "</button>"
+          : '<button class="btn' + (pl.id === "pro" ? " pri" : "") + '" type="button" data-plan="' + esc(pl.id) + '">' + (pl.id === "pack" ? "Buy one pack" : "Choose " + esc(pl.name)) + "</button>") +
+        "</div>";
+    };
+    shell('<div class="card flow subscribe"><h1>' + (a.is_admin ? "Your plan" : cur ? "You're on " + esc(cur.name) : "Get the clean files") + "</h1>" +
+      (a.is_admin ? "<p>Your account has no limits.</p>"
+        : cur ? "<p>Paid until " + esc(new Date(a.subscribed_until).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })) + ". " +
+            monthLeft() + " of your " + a.plan_packs + " packs are left this month" + (a.paid_packs > 0 ? ", and " + a.paid_packs + " bought" : "") +
+            ". Every pack comes out without the watermark, and your samples have their clean files on their own pages.</p>"
+        : "<p>Your sample pack is watermarked so you can watch it and share it. For ads you can run, without the watermark:</p>") +
+      (a.is_admin ? "" : '<div class="plancards">' + PLANS.map(card).join("") + "</div>") +
+      '<div class="row">' + (a.stripe_customer ? '<button class="btn" id="sub-manage" type="button" data-manage>Manage billing</button>' : "") +
+      '<a class="btn" href="#/">Back to your apps</a></div>' +
+      '<p class="small muted">You pay through Stripe. Cancel a subscription any time from here, and it runs to the end of the month you\'ve paid for. A pack you buy once doesn\'t expire.</p>' +
+      '<p class="small" id="sub-msg" role="status"></p><div id="sub-ask"></div></div>');
+    root.querySelectorAll("[data-plan]").forEach(function (el) { el.onclick = function () { billing("checkout", el, el.getAttribute("data-plan")); }; });
+    root.querySelectorAll("[data-manage]").forEach(function (el) { el.onclick = function () { billing("portal", el); }; });
+  }
+  /* Back from paying for one pack: the webhook unlocks the sample it was for, or adds the pack */
+  function renderPaid(ref) {
+    shell('<div class="card flow subscribe"><h1>Thanks</h1><p><span class="spin" aria-hidden="true"></span> Confirming your payment with Stripe…</p></div>');
+    var tries = 0, here = location.hash;
+    var check = ref === "pack"
+      ? function () { return loadAccount().then(function () { return S.account && S.account.paid_packs > 0 ? {} : null; }); }
+      : function () { return restJson("studio_batches?id=eq." + encodeURIComponent(ref) + "&select=id,project_id,unlocked").then(function (d) { return d[0] && d[0].unlocked ? d[0] : null; }); };
+    var wait = function () {
+      check().then(function (done) {
+        if (done && ref === "pack") { toast("Your pack is ready to use."); location.hash = "#/"; return; }
+        if (done) { toast("This pack is clean now."); location.hash = "#/app/" + done.project_id + "/make/" + done.id; return; }
+        if (++tries < 20) { setTimeout(function () { if (location.hash === here) wait(); }, 2000); return; }
+        shell('<div class="card flow subscribe"><h1>Almost there</h1><p>Stripe hasn\'t confirmed your payment yet. Reload this page in a minute. ' +
+          'If it still says this, <a href="/contact/">write to us</a> and we\'ll sort it out.</p></div>');
+      }).catch(fail);
+    };
+    wait();
+  }
+  /* Opens Stripe: Checkout to subscribe, or the billing page to change a card or cancel */
+  function billing(action, btn, plan, batch, msg) {
+    msg = msg || document.getElementById("sub-msg");
+    var say = function (cls, text) { msg.className = "small " + cls; msg.textContent = text; };
+    var body = { action: action };
+    if (plan) body.plan = plan;
+    if (batch) body.batch = batch;
+    btn.disabled = true;
+    say("muted", action === "checkout" ? "Opening Stripe…" : "Opening your billing page…");
+    fn("studio-billing", body).then(function (r) {
+      if (r.ok && r.data.url) { location.href = r.data.url; return; }
+      btn.disabled = false;
+      if (r.status === 503 && action === "checkout") {
+        say("", "");
+        if (document.getElementById("sub-ask")) askToSubscribe(); else location.hash = "#/subscribe";
+        return;
+      }
+      say("bad", r.data.error === "already_subscribed" ? "You're already subscribed. Reload the page." : "That didn't work. Try again in a minute.");
+    }, function () { btn.disabled = false; say("bad", "We couldn't reach the server. Try again."); });
+  }
+  /* Before Stripe is connected: the request goes to the owner by email, who replies with a way to pay */
+  function askToSubscribe() {
+    var a = S.account || {};
+    document.getElementById("sub-ask").innerHTML =
+      '<p class="small muted">Online payment isn\'t switched on yet. Ask here, say which you\'d like, and we\'ll send ' + esc(a.email || "your email") + " a link to pay.</p>" +
+      '<div class="field"><label for="sub-note">Anything we should know? (optional)</label><textarea id="sub-note" maxlength="1000" rows="3"></textarea></div>' +
+      '<button class="btn pri" id="sub-ask-go" type="button">Ask to subscribe</button>';
+    var btn = document.getElementById("sub-ask-go"), msg = document.getElementById("sub-msg");
+    var say = function (cls, text) { msg.className = "small " + cls; msg.textContent = text; };
+    btn.onclick = function () {
+      btn.disabled = true; say("", "");
+      fn("site-contact", { kind: "subscribe", message: val("sub-note"), page: "/app/#/subscribe" }).then(function (r) {
+        if (r.ok) { say("good", "Thanks. We'll email you at " + (a.email || "your address") + " soon."); return; }
+        btn.disabled = false;
+        say("bad", r.data.error === "too_many" ? "We've had a few messages from you already. We'll be in touch." : "That didn't go through. Try again in a minute.");
+      }, function () { btn.disabled = false; say("bad", "We couldn't reach the server. Try again."); });
+    };
   }
 
   /* ── your apps ───────────────────────────────────────────────── */
@@ -418,7 +756,9 @@
         '<p class="small muted">Edited ' + esc(when(p.updated_at)) + "</p></a>";
     }).join("");
     shell('<div class="card flow start">' + startHtml("h1") + "</div>" +
-      '<div class="banner">Free in beta: one test pack of three to five videos, each opening with a different hook. Previews are always free.</div>' +
+      (paid() ? '<div class="banner">You\'re on ' + esc((planOf(S.account.plan_packs) || { name: "a subscription" }).name) + ": your packs come out without the watermark.</div>"
+        : '<div class="banner">Your account comes with a sample pack: three to five videos, each opening with a different hook, watermarked so you can watch and share them. ' +
+          'Clean packs are $15 each, or from $30 a month. <a href="#/subscribe">See the plans</a></div>') +
       (S.projects.length ? '<h2 class="list-head">Your apps</h2><div class="apps">' + cards + "</div>" : ""));
     wireStart(function (url) {
       return newProject({ store_url: url }).then(function (p) {
@@ -453,7 +793,7 @@
     input.addEventListener("paste", function () { setTimeout(function () { if (STORE_LINK.test(input.value.trim())) start(); }, 0); });
     input.addEventListener("keydown", function (e) { if (e.key === "Enter") start(); });
     btn.onclick = start;
-    document.getElementById("start-manual").onclick = manual;
+    if (manual) document.getElementById("start-manual").onclick = manual;
     if (!window.matchMedia || !matchMedia("(hover: none)").matches) input.focus();
   }
 
@@ -731,7 +1071,9 @@
     }).then(function (blob) {
       var ext = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" }[blob.type];
       if (!ext) throw new Error("image type " + blob.type);
-      return new File([blob], name + "." + ext, { type: blob.type });
+      var f = new File([blob], name + "." + ext, { type: blob.type });
+      f.src = url;
+      return f;
     });
   }
   /* Phone screenshots only: the stores also list tablet and desktop ones, which are wider */
@@ -750,7 +1092,7 @@
      colour, then the hooks, their claim checks and the script (prefill). Each part keeps what the
      customer already has, and it ends on the review step. Leaving the app stops it. */
   function runImport(url) {
-    var pid = S.project.id;
+    var pid = S.project.id, seed = S.importing[pid] && S.importing[pid].seed;
     var st = S.importing[pid] = { url: url, started: true, on: "listing", done: {}, notes: {} };
     var here = function () { return S.project && S.project.id === pid; };
     var show = function () { if (here() && S.step === "app") renderImport(); };
@@ -768,7 +1110,7 @@
       stay();
       mark("shots", note, "hooks");
       S.prefilled[pid] = 1;
-      return prefill(mark);
+      return prefill(mark, seed);
     }).then(function () {
       st.finished = true;
       if (here() && S.step === "app") go("review");
@@ -792,8 +1134,8 @@
       (st.failed ? '<p class="small bad" role="alert">' + esc(st.error) + '</p><p class="small muted">Check the link and try again, or fill in the details below yourself.</p>'
                  : '<p class="small muted">About a minute. You can change everything after.</p>') + "</div>";
   }
-  function applyListing(d, url) {
-    var b = brief(), plats = (b.platforms || []).slice(), store = d.store === "apple" ? "ios" : "android";
+  function listingBrief(b, d, url) {
+    var plats = (b.platforms || []).slice(), store = d.store === "apple" ? "ios" : "android";
     if (plats.indexOf(store) < 0) plats.push(store);
     var nb = Object.assign({}, b, {
       store_url: url, platforms: plats, store_text: String(d.description || "").slice(0, 1500), store_category: d.category || "",
@@ -802,6 +1144,10 @@
     if (!b.name) nb.name = d.name;
     if (!b.one_liner) nb.one_liner = storeLine(d);
     nb.category = category(nb.one_liner + " " + nb.store_category);
+    return nb;
+  }
+  function applyListing(d, url) {
+    var nb = listingBrief(brief(), d, url);
     S.project.brief = nb;
     S.project.name = nb.name || "Untitled app";
     var h = document.getElementById("p-name");
@@ -874,10 +1220,10 @@
   /* Hooks, their claim checks and the script, so review is the next step. Each part is skipped
      when the customer already has one. Without AI, a comparison from step 1 becomes a hook and the
      store listing's feature lines become the script. */
-  function prefill(mark) {
+  function prefill(mark, seed) {
     var pid = S.project.id, here = function () { return S.project && S.project.id === pid; };
     mark = mark || function () {};
-    var hooks = S.hooks.length ? Promise.resolve("Kept your hooks") : suggestAngles().then(function (n) {
+    var hooks = S.hooks.length ? Promise.resolve("Kept your hooks") : seed && seed.length ? seedHooks(seed, pid) : suggestAngles().then(function (n) {
       return n ? n + " hooks" : "";
     }, function (e) {
       if (e.code !== "ai_unavailable") fail(e);
@@ -897,6 +1243,17 @@
       checked.catch(function () {}),
       scripted.then(function (note) { mark("script", note || ""); }, function () { mark("script", ""); })
     ]).then(function () { if (here()) { refreshHooks(); renderChips(); renderPanel(); renderAdvanced(); } });
+  }
+  /* The hooks from a try, with their claim checks, so they aren't written or checked again */
+  function seedHooks(list, pid) {
+    var chain = Promise.resolve();
+    list.forEach(function (h) {
+      chain = chain.then(function () {
+        if (S.project && S.project.id === pid && hasHook(h.text)) return;
+        return addHook({ category: h.category, text: h.text, benefit: h.benefit, checks: h.checks, source: "ai" }, pid);
+      });
+    });
+    return chain.then(function () { return "Your hooks from the preview"; });
   }
   function removeAsset(a) {
     if (!a || !confirm("Remove " + assetLabel(a) + "?")) return;
@@ -933,7 +1290,8 @@
     return out;
   }
   /* One badge per hook: "Won't pass" when anything blocks it, "Check this" when something needs a
-     look, otherwise "Passes". When the AI check has passed a hook, it outranks the browser's
+     look, otherwise "No flags found" (not a promise that a platform will approve it). When the AI
+     check has passed a hook, it outranks the browser's
      number check: it knows the store rating and the listing, the browser only knows the brief. */
   function verdict(h) {
     var ai = (Array.isArray(h.checks) ? h.checks : [])[0] || null;
@@ -946,7 +1304,7 @@
   }
   function badge(v) {
     if (v.pending) return '<span class="badge wait"><span class="spin" aria-hidden="true"></span> Checking</span>';
-    var t = { ok: ["ok", "Passes"], warn: ["warn", "Check this"], block: ["bad", "Won't pass"] }[v.level];
+    var t = { ok: ["ok", "No flags found"], warn: ["warn", "Check this"], block: ["bad", "Won't pass"] }[v.level];
     return '<span class="badge ' + t[0] + '" title="' + (v.ai ? "Checked by AI against your app's listing" : "The quick check in your browser") + '">' + t[1] + "</span>";
   }
   /* Two hooks are the same when only case, spacing or punctuation differ. The worker and
@@ -1133,14 +1491,15 @@
   function addHook(h, pid) {
     pid = pid || S.project.id;
     return insert("studio_hooks", { project_id: pid, category: h.category || "custom", text: h.text.slice(0, 160),
-      benefit: (h.benefit || "").slice(0, 140), source: h.source || "user", selected: !!h.selected }).then(function (row) {
+      benefit: (h.benefit || "").slice(0, 140), source: h.source || "user", selected: !!h.selected,
+      checks: Array.isArray(h.checks) ? h.checks : [] }).then(function (row) {
       if (S.project && S.project.id === pid) S.hooks.push(row);
       return row;
     });
   }
   function aiBrief() {
     var b = Object.assign({}, brief());
-    b.name = b.name || S.project.name;
+    b.name = b.name || (S.project && S.project.name) || "";
     b.platforms = (b.platforms || []).join(", ");
     return b;
   }
@@ -1546,7 +1905,7 @@
   function queue(kind) {
     var probs = problems(kind), pid = S.project.id;
     if (probs.length) { toast(probs[0][1]); return; }
-    if (kind === "pack" && packsLeft() < 1) { toast(ERRORS.no_packs_left); return; }
+    if (kind === "pack" && !nextPack()) { toast(paid() ? ERRORS.plan_packs_used : ERRORS.no_packs_left); return; }
     var blocked = selectedHooks().filter(function (h) { return verdict(h).level === "block"; });
     if (blocked.length && !S.ack) { toast("A picked hook won't pass as written. Use the rewrite, or confirm it's true, first."); return; }
     root.querySelectorAll("#m-pack, #m-prev, #p-pack").forEach(function (b) { b.disabled = true; });
@@ -1565,7 +1924,7 @@
   function renderGo() {
     var box = document.getElementById("m-card");
     if (!box) return;
-    var probs = problems("pack"), hooks = selectedHooks(), left = packsLeft(), n = hooks.length;
+    var probs = problems("pack"), hooks = selectedHooks(), next = nextPack(), n = hooks.length;
     var flagged = hooks.filter(function (h) { return verdict(h).level === "block"; });
     var busy = S.batches.some(function (b) { return b.status === "queued" || b.status === "running"; });
     box.innerHTML = '<div class="card flow go">' +
@@ -1577,12 +1936,16 @@
         : '<p class="small">' + n + " videos, each opening with a different hook, plus images, captions, ad copy and a test plan.</p>") +
       (flagged.length ? '<div class="banner warn small">' + flagged.length + " picked hook" + (flagged.length === 1 ? " won't" : "s won't") + " pass as written. Use the rewrite, or " +
         '<label class="check"><input type="checkbox" id="m-ack"' + (S.ack ? " checked" : "") + "> I've checked it's true</label></div>" : "") +
-      '<div class="row"><button class="btn pri big" id="m-pack" type="button"' + (probs.length || left < 1 ? " disabled" : "") + ">" +
-      (left < 1 ? "No free packs left" : "Make " + (n >= MIN_HOOKS && !probs.length ? n + " ads" : "the ads")) + "</button>" +
-      '<button class="btn" id="m-prev" type="button"' + (problems("preview").length ? " disabled" : "") + ">Check the frames first (free)</button></div>" +
-      (left < 1 ? '<p class="small muted note">The beta includes one free pack. Email <a href="mailto:' + SUPPORT + '">' + SUPPORT + "</a> for another.</p>"
-        : '<p class="small muted note">' + (left === Infinity ? "" : left === 1 ? "Uses your free pack. " : "Uses 1 of your " + left + " free packs. ") +
-          "About " + minutes(estimate("pack", Math.max(n, MIN_HOOKS))) + " once it starts. The frame check is free and takes seconds.</p>") + "</div>";
+      '<div class="row"><button class="btn pri big" id="m-pack" type="button"' + (probs.length || !next ? " disabled" : "") + ">" +
+      (!next ? (paid() ? "No packs left this month" : "Sample made") : "Make " + (n >= MIN_HOOKS && !probs.length ? n + (next === "sample" ? " sample ads" : " ads") : "the ads")) + "</button>" +
+      '<button class="btn" id="m-prev" type="button"' + (problems("preview").length ? " disabled" : "") + ">Check the frames first</button></div>" +
+      '<p class="small muted note">' + (!next
+        ? (paid() ? 'You\'ve made this month\'s packs. <a href="#/subscribe">Buy one more</a> for $15.'
+                  : 'You\'ve made your sample pack. <a href="#/subscribe">Buy a pack</a> for $15, or subscribe from $30 a month, for packs without the watermark.')
+        : { plan: S.account.is_admin ? "" : "Uses 1 of the " + monthLeft() + " packs left this month. ",
+            pack: "Uses 1 of your " + S.account.paid_packs + " bought pack" + (S.account.paid_packs === 1 ? "" : "s") + ", without the watermark. ",
+            sample: "A watermarked sample: watch it and share it, then buy the clean files. " }[next] +
+          "About " + minutes(estimate("pack", Math.max(n, MIN_HOOKS), next === "sample")) + " once it starts. The frame check doesn't use a pack and takes seconds.") + "</p></div>";
     var a = document.getElementById("m-ack");
     if (a) a.onchange = function () { S.ack = a.checked; };
     var o = box.querySelector("[data-open]");
@@ -1684,20 +2047,23 @@
     if (cap) cap.textContent = h ? "The first second of the " + angleLabel(h.category).toLowerCase() + " video. The real one moves, with your voiceover."
       : "Pick a hook to see it over your app's first screen.";
     if (!document.getElementById("pv")) return;
-    var a = pvScreen(), start = function () {
+    var a = S.try ? null : pvScreen(), key = S.try ? S.try.shots[0] : a && a.path, start = function () {
       cancelAnimationFrame(PV.raf);
       PV.t0 = performance.now();
       tick();
     };
     var fonts = document.fonts && document.fonts.load ? document.fonts.load("700 48px Inter").catch(function () {}) : Promise.resolve();
-    if (!a) { PV.img = null; PV.src = ""; }
-    if (!a || PV.src === a.path) { fonts.then(start); return; }
-    signed("studio-uploads", [a.path]).then(function () {
+    if (!key) { PV.img = null; PV.src = ""; }
+    if (!key || PV.src === key) { fonts.then(start); return; }
+    var load = function (url) {
       var im = new Image();
-      im.onload = function () { PV.img = im; PV.src = a.path; fonts.then(start); };
+      im.onload = function () { PV.img = im; PV.src = key; fonts.then(start); };
       im.onerror = function () { PV.img = null; fonts.then(start); };
-      im.src = link("studio-uploads", a.path);
-    });
+      im.src = url;
+    };
+    /* A try's screenshot is the store's own public image; a project's is a private upload */
+    if (S.try) load(key);
+    else signed("studio-uploads", [a.path]).then(function () { load(link("studio-uploads", a.path)); });
   }
   function tick() {
     var t = performance.now() - PV.t0, n = PV.text.length, still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1717,7 +2083,8 @@
     ["voice", "Recording the voiceovers", /^(Recording the voiceovers|Recording voiceover|voice )/],
     ["check", "Checking every ad", /^(Checking the ads|Recording .+ again|the quality check)/],
     ["render", "Rendering the videos", /^(Rendering video|video )/],
-    ["upload", "Uploading your pack", /^Uploading/]
+    ["mark", "Marking your sample", /^(Marking the sample|Uploading \d+ clean files)/],
+    ["upload", "Uploading your pack", /^Uploading \d+ files/]
   ];
   var PREVIEW_STAGES = [PACK_STAGES[0], PACK_STAGES[1], PACK_STAGES[2],
     ["frames", "Drawing the frames", /^(Drawing the review frames|preview )/], ["upload", "Uploading", /^Uploading/]];
@@ -1726,13 +2093,16 @@
      2.7 minutes with three packs side by side, a video renders in about 35 s of that. */
   var RENDER_S = 35;
   function stageSeconds(k, n) {
-    return { fetch: 5, direct: 5, voice: 6 * n, check: 10 + 3 * n, render: RENDER_S * n, upload: 4 * n, frames: 3 * n }[k] || 0;
+    return { fetch: 5, direct: 5, voice: 6 * n, check: 10 + 3 * n, render: RENDER_S * n, mark: 6 * n, upload: 4 * n, frames: 3 * n }[k] || 0;
   }
-  function stagesFor(kind) { return kind === "preview" ? PREVIEW_STAGES : PACK_STAGES; }
-  function estimate(kind, n) { return stagesFor(kind).reduce(function (t, s) { return t + stageSeconds(s[0], n); }, 0); }
+  /* wm: a sample, which has the extra stage */
+  function stagesFor(kind, wm) {
+    return kind === "preview" ? PREVIEW_STAGES : PACK_STAGES.filter(function (s) { return wm || s[0] !== "mark"; });
+  }
+  function estimate(kind, n, wm) { return stagesFor(kind, wm).reduce(function (t, s) { return t + stageSeconds(s[0], n); }, 0); }
   function minutes(sec) { var m = Math.max(1, Math.round(sec / 60)); return m + " minute" + (m === 1 ? "" : "s"); }
   function progress(b, j) {
-    var kind = j ? j.kind : "pack", list = stagesFor(kind), n = (b.spec.hooks || []).length || 1, t = (j && j.progress) || "", at = 0;
+    var kind = j ? j.kind : "pack", list = stagesFor(kind, j ? j.watermark : nextPack() === "sample"), n = (b.spec.hooks || []).length || 1, t = (j && j.progress) || "", at = 0;
     if (j && j.status === "running") { at = 1; list.forEach(function (s, i) { if (s[2] && s[2].test(t)) at = i; }); }
     /* When this page first saw each stage, for the part of the bar that moves with time */
     var seen = S.seen[j ? j.id : b.id] || (S.seen[j ? j.id : b.id] = {});
@@ -1800,28 +2170,63 @@
       '<p><a class="btn pri" href="#/app/' + esc(S.project.id) + '/review">Back to review</a></p></div>';
   }
   function adAngle(ad) { var m = String(ad.id || "").match(/^h\d+-(.+)$/); return m ? angleLabel(m[1]) : ""; }
+  /* The clean files of a sample, for a subscribed account or one bought clean: asked of studio-files,
+     kept until the links are near their hour, and the page redraws when they come */
+  function cleanFor(b) {
+    if (!(paid() || b.unlocked) || !b.result.clean) return null;
+    var c = S.clean[b.id];
+    if (c === undefined || (c && c.exp < Date.now())) {
+      S.clean[b.id] = null;
+      fn("studio-files", { batch: b.id }).then(function (r) {
+        S.clean[b.id] = r.ok ? Object.assign(r.data, { exp: Date.now() + 50 * 60 * 1000 }) : false;
+        var now = document.getElementById("now");
+        if (now && S.step === "make" && shownBatch() === b) { now.innerHTML = nowHtml(b); wireBatches(); }
+      });
+    }
+    return S.clean[b.id];
+  }
   function readyHtml(b) {
     var m = b.result.manifest, base = b.result.base, ads = m.ads || [];
-    return '<div class="card flow ready"><h2>Your ads are ready</h2>' +
+    var sample = !!m.sample, c = sample ? cleanFor(b) : null, links = c && c.links, marked = sample && !links;
+    /* Clean files on their way, or failed to come; otherwise the ways to get them */
+    var waiting = marked && (paid() || b.unlocked) && !!b.result.clean ? (c === false ? "failed" : "loading") : "";
+    var own = S.account && S.account.paid_packs > 0;
+    var dl = function (rel, text, cls) {
+      return links && links[rel] ? '<a' + (cls ? ' class="' + cls + '"' : "") + ' href="' + esc(links[rel] + "&download=") + '" download>' + text + "</a>"
+        : '<a' + (cls ? ' class="' + cls + '"' : "") + ' href="#" data-dl="' + esc(base + "/" + rel) + '">' + text + "</a>";
+    };
+    var media = function (attr, rel) {
+      return links && links[rel] ? " " + (attr === "video" ? "src" : "poster") + '="' + esc(links[rel]) + '"'
+        : " data-render-" + attr + '="' + esc(base + "/" + rel) + '"';
+    };
+    return '<div class="card flow ready"><h2>' + (marked ? "Your sample ads are ready" : "Your ads are ready") + "</h2>" +
       '<p class="muted">' + ads.length + " video" + (ads.length === 1 ? "" : "s") + ", each opening with a different hook. Play them, then download the pack and test them against each other.</p>" +
+      (marked ? '<div class="banner sample">' + (waiting === "loading" ? "Getting the clean files…"
+        : waiting === "failed" ? "The clean files didn't load. Reload the page to try again."
+        : "These are watermarked so you can watch them and share them with your team. Get this pack clean to run it." +
+          (b.result.clean ? '<div class="row unlock">' + (own
+            ? '<button class="btn pri" type="button" data-unlock="' + esc(b.id) + '">Use 1 of your packs to get it clean</button>'
+            : '<button class="btn pri" type="button" data-buy="' + esc(b.id) + '">Get it clean for $15</button>') +
+            '<a class="btn" href="#/subscribe">Or subscribe from $30 a month</a></div><p class="small" id="unlock-msg" role="status"></p>' : "")) + "</div>" : "") +
+      (sample && links ? '<div class="banner small">' + (b.unlocked && !paid() ? "You bought this pack clean" : "You're subscribed") + ", so these are the clean files, without the watermark.</div>" : "") +
       (m.quality && m.quality.ran === false
         ? '<div class="banner warn small">The quality check didn\'t run on this pack (' + esc(m.quality.reason) + "). Nothing was reviewed for zooms, headings, misread words or claims, so watch every video and check every claim yourself before you run them.</div>"
         : "") +
-      '<div class="row"><a class="btn pri" data-dl="' + esc(base + "/" + m.zip) + '" href="#">Download everything (.zip)</a>' +
+      '<div class="row">' + dl(links ? c.zip : m.zip, marked ? "Download the sample (.zip)" : "Download everything (.zip)", "btn pri") +
       '<a class="btn" href="#/app/' + esc(S.project.id) + '/review">Make another pack</a></div>' +
       '<div class="vids">' + ads.map(function (ad) {
         var f = ad.files, nc = ad.name_check;
-        var cover = f.stills && f.stills["9x16"] ? ' data-render-poster="' + esc(base + "/images/" + f.stills["9x16"]) + '"' : "";
-        return '<div class="vid"><video controls playsinline preload="metadata" data-render-video="' + esc(base + "/videos/" + f.video) + '"' + cover + "></video>" +
+        var cover = f.stills && f.stills["9x16"] ? media("poster", "images/" + f.stills["9x16"]) : "";
+        return '<div class="vid"><video controls playsinline preload="metadata"' + media("video", "videos/" + f.video) + cover + "></video>" +
           (adAngle(ad) ? '<p class="small"><span class="angle">' + esc(adAngle(ad)) + "</span></p>" : "") +
           '<p class="small"><b>' + esc(ad.hook) + "</b></p>" +
-          '<p class="small"><a href="#" data-dl="' + esc(base + "/videos/" + f.video) + '">Video</a>' +
-          Object.keys(f.stills || {}).map(function (k) { return ' · <a href="#" data-dl="' + esc(base + "/images/" + f.stills[k]) + '">Image ' + esc(k.replace("x", ":")) + "</a>"; }).join("") +
-          (f.srt ? ' · <a href="#" data-dl="' + esc(base + "/captions/" + f.srt) + '">Captions</a>' : "") + "</p>" +
+          '<p class="small">' + dl("videos/" + f.video, "Video") +
+          Object.keys(f.stills || {}).map(function (k) { return " · " + dl("images/" + f.stills[k], "Image " + esc(k.replace("x", ":"))); }).join("") +
+          (f.srt ? " · " + dl("captions/" + f.srt, "Captions") : "") + "</p>" +
           (nc && nc.passed === false ? '<p class="small bad">Listen to how your app\'s name is said: the check heard “' + esc(nc.heard) + "”.</p>" : "") + "</div>";
       }).join("") + "</div>" +
-      '<p class="small"><a href="#" data-dl="' + esc(base + "/ad-copy.txt") + '">Ad copy</a> · <a href="#" data-dl="' + esc(base + "/test-plan.txt") + '">Test plan</a>' +
-      (m.quality ? ' · <a href="#" data-dl="' + esc(base + "/quality-check.txt") + '">Quality check</a>' : "") + "</p>" +
+      '<p class="small">' + dl("ad-copy.txt", "Ad copy") + " · " + dl("test-plan.txt", "Test plan") +
+      (m.quality ? " · " + dl("quality-check.txt", "Quality check") : "") + "</p>" +
       '<p class="small muted">Watch every video once with sound on and once with it off, and check every claim is true today, before you run them.</p></div>';
   }
   function previewHtml(b) {
@@ -1842,11 +2247,21 @@
       return '<div class="card batch"><div class="row"><b>' + esc(when(b.created_at)) + '</b><span class="pill ' + esc(b.status === "preview_ready" ? "done" : b.status) + '">' + esc(label[b.status] || b.status) + "</span>" +
         '<span class="small muted">' + esc((b.spec.hooks || []).map(function (h) { return h.say; }).join(" · ")) + "</span>" +
         '<a class="btn small" href="#/app/' + esc(S.project.id) + "/make/" + esc(b.id) + '">Open</a>' +
-        (m && m.zip ? '<a class="btn small" href="#" data-dl="' + esc(b.result.base + "/" + m.zip) + '">Download (.zip)</a>' : "") + "</div></div>";
+        (m && m.zip ? '<a class="btn small" href="#" data-dl="' + esc(b.result.base + "/" + m.zip) + '">' + (m.sample ? "Download the sample (.zip)" : "Download (.zip)") + "</a>" : "") + "</div></div>";
     }).join("") + "</details>";
   }
   function wireBatches() {
     wireNow();
+    var buy = root.querySelector("[data-buy]"), unlock = root.querySelector("[data-unlock]");
+    if (buy) buy.onclick = function () { billing("checkout", buy, "pack", buy.getAttribute("data-buy"), document.getElementById("unlock-msg")); };
+    if (unlock) unlock.onclick = function () {
+      var b = S.batches.filter(function (x) { return x.id === unlock.getAttribute("data-unlock"); })[0];
+      unlock.disabled = true;
+      rpc("studio_unlock_batch", { p_batch: b.id }).then(function () {
+        b.unlocked = true;
+        return loadAccount();
+      }).then(function () { renderProject(); toast("This pack is clean now."); }).catch(function (e) { unlock.disabled = false; fail(e); });
+    };
     var paths = [];
     root.querySelectorAll("[data-render],[data-render-video],[data-render-poster],[data-dl]").forEach(function (el) {
       ["data-render", "data-render-video", "data-render-poster", "data-dl"].forEach(function (a) {
@@ -1883,9 +2298,22 @@
   /* ── routing and boot ────────────────────────────────────────── */
   function route() {
     flush();
-    if (!S.session) { renderAuth(/[?&]new=1/.test(location.search) ? "signup" : "signin"); return; }
-    var m = location.hash.match(/^#\/app\/([0-9a-f-]{36})(?:\/(\w+))?(?:\/([0-9a-f-]{36}))?/);
+    var h = location.hash;
+    if (!S.session) {
+      /* A link into an account (from an email) asks to sign in; everything else starts with the try */
+      if (h === "#/signup") renderAuth("signup");
+      else if (h === "#/signin" || /^#\/(app|subscribe|paid)/.test(h)) renderAuth("signin");
+      else renderTry();
+      return;
+    }
+    S.try = null;
+    if (h === "#/signin" || h === "#/signup") history.replaceState(null, "", location.pathname + location.search + "#/");
+    if (h.indexOf("#/subscribe") === 0) { renderPlan(h === "#/subscribe/done"); return; }
+    if (h.indexOf("#/paid/") === 0) { renderPaid(h.slice(7)); return; }
+    var m = h.match(/^#\/app\/([0-9a-f-]{36})(?:\/(\w+))?(?:\/([0-9a-f-]{36}))?/);
     if (!m) {
+      var kept = loadTry();
+      if (kept) { fromTry(kept); return; }
       loadProjects().then(renderApps).catch(function (e) { if (e.pg === "42P01" || e.pg === "PGRST205") setupNeeded(); else fail(e); });
       return;
     }

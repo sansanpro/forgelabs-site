@@ -24,14 +24,14 @@
      Measured against --paper with the WCAG 2.1 relative-luminance formula:
        --ink    18.67:1   AAA
        --body   11.71:1   AAA
-       --muted   6.36:1   AA
+       --muted   8.62:1   AAA (was #9A9084, 6.36:1: legible, but hard on small text)
        --steel   8.01:1   AAA
      Dark gives far more headroom than the light palette did, which is why
      --ember no longer needs a separate darker value for body-size text: it
      measures 7.67:1 here against 3.85:1 before. */
   --ink:#FBF7F0;
   --body:#CFC5B8;
-  --muted:#9A9084;
+  --muted:#B3A99C;
   --steel:#9BA5B4;        /* data labels, secondary numerals */
 
   /* ── ember ──────────────────────────────────────────────
@@ -63,10 +63,12 @@
    stay light and flash white at the top and bottom of the scroll — the one
    place a dark page still leaks white. */
 html{
-  scroll-behavior:smooth;
   color-scheme:dark;
   background:var(--paper);
 }
+/* Smooth only once the page has loaded (forge.js adds .ready): a link straight to a section,
+   like /#pricing, should land there at once, not scroll down the whole page in front of you */
+html.ready{scroll-behavior:smooth}
 body{
   margin:0; background:var(--paper); color:var(--body);
   font:400 16.5px/1.68 Inter,system-ui,-apple-system,sans-serif;
@@ -234,7 +236,7 @@ h1{font-size:clamp(34px,4.4vw,56px); line-height:1.04; margin:20px 0 0; max-widt
 h1 em{font-style:normal; color:var(--ember-tx)}
 .lede{margin-top:22px; font-size:clamp(16.5px,1.6vw,18.5px); max-width:54ch; color:var(--body)}
 .cta-row{margin-top:34px; display:flex; gap:13px; flex-wrap:wrap}
-.hero-note{margin-top:19px; font-size:13.5px; color:var(--muted)}
+.hero-note{margin-top:19px; font-size:14px; color:var(--body)}
 .hero-fig{position:relative; min-height:430px; display:flex; align-items:center; justify-content:center}
 @media(max-width:959px){
   #hero{padding:122px 0 70px}
@@ -557,7 +559,7 @@ footer{border-top:1px solid var(--line); padding:40px 0; position:relative; z-in
 .heroswitch span{padding:7px 4px 7px 8px; color:var(--muted); font-weight:500}
 
 @media(prefers-reduced-motion:reduce){
-  html{scroll-behavior:auto}
+  html,html.ready{scroll-behavior:auto}
   *,*::before,*::after{animation:none!important; transition:none!important}
   .rv{opacity:1!important; transform:none!important}
 }

@@ -5,16 +5,21 @@ their own hook.
 
     .venv/bin/python -m tests.test_worker        from engine/ (needs tests/fixture/: run make_fixture first)
 """
+import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import zipfile
+
+from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import worker  # noqa: E402
-from forge_engine import pack  # noqa: E402
+from forge_engine import pack, render  # noqa: E402
 
 OWNER = '11111111-1111-1111-1111-111111111111'
 FIX = os.path.join(HERE, 'fixture')
@@ -25,6 +30,38 @@ class FakeSupabase:
     def download(self, bucket, path, dest):
         assert bucket == 'studio-uploads'
         shutil.copy(os.path.join(FIX, path.rsplit('/', 1)[-1]), dest)
+
+
+class JobSupabase(FakeSupabase):
+    """For worker.run: serves one batch and records where each upload goes."""
+    def __init__(self, s):
+        self.spec, self.uploads = s, []
+
+    def get(self, table, query):
+        return [{'id': 'b1', 'spec': self.spec, 'owner': OWNER}]
+
+    def rpc(self, name, args):
+        return None
+
+    def upload(self, bucket, path, src):
+        assert os.path.getsize(src) > 0, path
+        self.uploads.append((bucket, path))
+
+
+def tiny_pack(job, out, log=print, workdir=None, **kw):
+    """Stands in for pack.make_pack: a one-second video, its images and a zip, laid out the same way"""
+    for d in ('videos', 'images'):
+        os.makedirs(os.path.join(out, d), exist_ok=True)
+    subprocess.run([render.FFMPEG, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30:duration=1',
+                    '-pix_fmt', 'yuv420p', os.path.join(out, 'videos', 'h1-pain.mp4')], check=True)
+    Image.new('RGB', (1080, 1920), (20, 30, 60)).save(os.path.join(out, 'images', 'h1-pain-9x16.png'))
+    m = {'kind': 'pack', 'name': 'Habitly', 'zip': 'habitly-ad-pack.zip',
+         'ads': [{'id': 'h1-pain', 'hook': 'Hi', 'files': {'video': 'h1-pain.mp4', 'stills': {'9x16': 'h1-pain-9x16.png'}}}]}
+    with open(os.path.join(out, 'manifest.json'), 'w') as f:
+        json.dump(m, f)
+    with zipfile.ZipFile(os.path.join(out, m['zip']), 'w') as z:
+        z.write(os.path.join(out, 'manifest.json'), 'manifest.json')
+    return m
 
 
 def spec(**over):
@@ -112,6 +149,30 @@ def main():
         print('unknown voice and speed fall back to George at 1.2')
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+    # A sample's clean files go where the account can't read them; a subscriber's pack is uploaded as it is
+    sb = JobSupabase(spec(hooks=three))
+    real = pack.make_pack, worker.directed
+    pack.make_pack, worker.directed = tiny_pack, lambda sb_, job, path, workdir, log: job
+    try:
+        r = worker.run(sb, {'id': 'j1', 'owner': OWNER, 'kind': 'pack', 'batch_id': 'b1', 'watermark': True}, 'w')
+        clean = [p for b, p in sb.uploads if b == 'studio-clean']
+        shown = [p for b, p in sb.uploads if b == 'studio-renders']
+        assert r['manifest'].get('sample') and r['manifest']['zip'] == 'habitly-sample.zip', r['manifest']
+        c = r['clean']
+        assert (c['bucket'], c['base'], c['zip']) == ('studio-clean', f'{OWNER}/b1/j1', 'habitly-ad-pack.zip'), c
+        assert {'videos/h1-pain.mp4', 'images/h1-pain-9x16.png', 'habitly-ad-pack.zip'} <= set(c['files']), c
+        assert f'{OWNER}/b1/j1/habitly-ad-pack.zip' in clean and f'{OWNER}/b1/j1/videos/h1-pain.mp4' in clean, clean
+        assert f'{OWNER}/b1/j1/habitly-sample.zip' in shown and not any(p.endswith('-ad-pack.zip') for p in shown), shown
+        assert f'{OWNER}/b1/j1/SAMPLE.txt' in shown and r['files'] == [p.split('/j1/', 1)[1] for p in shown], shown
+        print('a sample: watermarked files for the account, the clean ones kept apart')
+        sb.uploads = []
+        r = worker.run(sb, {'id': 'j2', 'owner': OWNER, 'kind': 'pack', 'batch_id': 'b1', 'watermark': False}, 'w')
+        assert 'clean' not in r and not r['manifest'].get('sample'), r
+        assert all(b == 'studio-renders' for b, _ in sb.uploads) and f'{OWNER}/b1/j2/habitly-ad-pack.zip' in [p for _, p in sb.uploads]
+        print("a subscriber's pack: uploaded clean, as before")
+    finally:
+        pack.make_pack, worker.directed = real
     print('passed' if ok else 'FAILED')
     return 0 if ok else 1
 

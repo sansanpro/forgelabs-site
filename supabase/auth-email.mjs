@@ -4,9 +4,9 @@
 //
 //   node --env-file=.env.local supabase/auth-email.mjs
 //
-// .env.local: SUPABASE_ACCESS_TOKEN and SMTP_APP_PASSWORD (a Google app password for
-// SMTP_USER), optionally SMTP_USER (default hassan@forgelaboratory.net) and SMTP_FROM (a "Send
-// mail as" address of that account, default SMTP_USER). Secrets are never printed.
+// .env.local: SUPABASE_ACCESS_TOKEN, SMTP_USER (the Google Workspace account that sends) and
+// SMTP_APP_PASSWORD (its app password), and SMTP_FROM (a "Send mail as" address of that account,
+// default SMTP_USER). The account stays out of this public repo. Secrets are never printed.
 import { readFileSync } from 'node:fs';
 
 const REF = 'cuijqoorjgvlyiyizgxi';
@@ -22,11 +22,14 @@ const config = {
   mailer_templates_recovery_content: tpl('recovery.html'),
   mailer_subjects_email_change: 'Confirm your new email for App Ad Studio',
   mailer_templates_email_change_content: tpl('email_change.html'),
+  mailer_subjects_magic_link: 'Your App Ad Studio sign-in link',
+  mailer_templates_magic_link_content: tpl('magic_link.html'),
 };
 const pass = (process.env.SMTP_APP_PASSWORD || '').replace(/\s+/g, '');  // Google shows it in groups of four
 // Supabase only allows custom templates on a free project once it sends through your own server
 if (!pass) { console.error('Add SMTP_APP_PASSWORD to .env.local first: Supabase only takes templates with custom SMTP.'); process.exit(1); }
-const user = process.env.SMTP_USER || 'hassan@forgelaboratory.net';
+const user = process.env.SMTP_USER;
+if (!user) { console.error('Add SMTP_USER (the Google Workspace account that sends) to .env.local.'); process.exit(1); }
 Object.assign(config, {
   smtp_host: 'smtp.gmail.com', smtp_port: '465', smtp_user: user, smtp_pass: pass,
   smtp_admin_email: process.env.SMTP_FROM || user, smtp_sender_name: 'ForgeLabs App Ad Studio',

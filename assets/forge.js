@@ -90,8 +90,41 @@
         });
       }, {threshold:.12, rootMargin:"0px 0px -8% 0px"});
       rv.forEach(function(el){ io.observe(el); });
+
+      /* The observer only reports what it sees cross into view. A fast scroll, or a jump to an
+         anchor, can carry a section past without that, and it stayed blank until scrolled back
+         to. Once scrolling settles, anything at or above the bottom of the screen is shown; the
+         observer still animates whatever it catches first. */
+      var pending = Array.prototype.slice.call(rv), settle = 0;
+      var sweep = function(){
+        var vh = window.innerHeight;
+        pending = pending.filter(function(el){
+          if(el.classList.contains("in")) return false;
+          if(el.getBoundingClientRect().top >= vh) return true;
+          el.classList.add("in");
+          io.unobserve(el);
+          return false;
+        });
+        if(!pending.length){
+          window.removeEventListener("scroll", later);
+          window.removeEventListener("resize", later);
+          window.removeEventListener("hashchange", later);
+        }
+      };
+      var later = function(){ clearTimeout(settle); settle = setTimeout(sweep, 250); };
+      window.addEventListener("scroll", later, {passive:true});
+      window.addEventListener("resize", later, {passive:true});
+      window.addEventListener("hashchange", later);
+      later();
     }
   }
+
+  /* ── smooth in-page scrolling, after the first jump ───────
+     forge.css makes scrolling smooth only on html.ready, so a link straight to a
+     section (/#pricing, which /pricing/ sends people to) lands at once. */
+  var ready = function(){ setTimeout(function(){ document.documentElement.classList.add("ready"); }, 100); };
+  if(document.readyState === "complete") ready();
+  else window.addEventListener("load", ready);
 
   /* The 73-tile wall moved to /assets/motion.js, which scrubs it with scroll
      position instead of firing it once. Two systems driving the same tiles meant
