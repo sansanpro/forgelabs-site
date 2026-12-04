@@ -13,11 +13,11 @@ from PIL import Image, ImageDraw
 from .render import F, FFMPEG, H, W
 
 WORD = 'SAMPLE'
-FOOT = 'Sample from forgelaboratory.net. Subscribe for the clean file.'
+FOOT = 'Sample from forgelaboratory.net. Get the clean file there.'
 NOTE = """This is a sample pack: its videos and images are watermarked.
 
 Watch them, share them with your team and check every claim, but don't run them as ads.
-Subscribe in the Studio to download the clean files of this pack:
+Get the clean files of this pack in the Studio, with one pack or a subscription:
 https://forgelaboratory.net/app/
 """
 

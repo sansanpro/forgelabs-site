@@ -31,7 +31,7 @@ const shot = async (n) => { await page.waitForTimeout(400); await page.screensho
 const t0 = Date.now();
 const secs = () => ((Date.now() - t0) / 1000).toFixed(0) + 's';
 
-await page.goto(SITE + '/app/');
+await page.goto(SITE + '/app/#/signin');
 await page.fill('#a-email', email);
 await page.fill('#a-pw', password);
 await page.click('button[type=submit]');
