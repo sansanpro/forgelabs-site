@@ -18,13 +18,30 @@ With `ANTHROPIC_API_KEY` set (and the `anthropic` package installed), Claude wor
 
 `FORGE_AI_MODEL` overrides the model (default `claude-sonnet-5-5`; set `claude-opus-5-5` if its judgement falls short).
 
+The director also finds the spot on each screenshot that its line names, and the word that names it. The ad rings that spot as the word is said, and when the line describes tapping or ticking, a fingertip taps it. For a screen recording it picks the stretch that shows what the line says, and the ad plays that stretch, sped up or slowed down within limits, to fit the line.
+
+**Music.** Every video gets a music bed. One instrumental is composed for each set with ElevenLabs Music (`forge_engine/music.py`), in a mood that suits the app's category: upbeat for habits and fitness, calm for finance and productivity. It sits at -24 dBFS between phrases and drops 14 dB under the voice, following the word timings. It costs about $0.08 a set. Every ad in a set shares the track, so a hook test still compares only the hooks. If the music can't be composed, the videos go out without it and the manifest's `music` says so.
+
+## Layout rules
+
+Every template keeps these rules. `tests/test_render_checks.py` renders the Habitly fixture in every template and both phone styles, and checks them frame by frame. It compares pixels, drawing each frame again without its captions or without the phone's frame:
+
+1. No frame shows a screen before the scene that first shows it. The opening's swipes end on the first scene's screen and never borrow a screen that a later scene shows first (`Job.opening_screens`). A swipe out of a recording starts from the frame it stopped on.
+2. Captions sit at the top of the lower third (`CAP_TOP`, y=1290), and in a body scene the phone's screen ends above it (`VIEW_B`). No caption pixel lands on the app. Captions wait until the scene before has gone, and the cut comes a moment before the scene's first word, so the first caption isn't late.
+3. The app is only ever shown inside its phone. A zoom enlarges the phone, frame and all (`render.device`), and crops it softly at the edges of its space.
+4. A typed heading finishes at least half a second before its scene cuts away. Typing speeds up in a short scene. When even that would be too fast to read, the heading fades in instead (`head_span`).
+
 ## Files
 
 | File | What it does |
 |---|---|
 | `forge_engine/job.py` | Loads and checks a job, fills in defaults |
 | `forge_engine/theme.py` | Builds a readable theme from a brand colour |
-| `forge_engine/render.py` | Draws frames; encodes videos, review strips and stills |
+| `forge_engine/render.py` | What every template shares: screens, the phone and the hand (`device`), captions, headings, taps, the timeline; encodes videos, review strips and stills |
+| `forge_engine/templates.py` | How each template draws the hook, the body scenes and the end card |
+| `forge_engine/legacy.py` | The original look, unchanged, for the golden test only (`"template": "original"`) |
+| `forge_engine/music.py` | Composes the set's music bed and ducks it under the voice |
+| `forge_engine/styles.py` | What suits each kind of app: fonts, music mood, voices, templates |
 | `forge_engine/voice.py` | ElevenLabs voiceover with word timing, and the product-name check |
 | `forge_engine/agents.py` | Claude as the director and the quality check |
 | `forge_engine/sfx.py` | Mixes the sound effects from `assets/sfx/` |
@@ -41,6 +58,9 @@ With `ANTHROPIC_API_KEY` set (and the `anthropic` package installed), Claude wor
 | `tests/test_captions.py` | Captions write the app's name where the voice was given its spoken spelling |
 | `tests/test_watermark.py` | A sample's videos and images are watermarked, with their sound and length, and the clean pack is left alone |
 | `tests/test_screens.py` | Tablet and desktop screenshots shown whole, and zooms moved off empty space |
+| `tests/test_render_checks.py` | The layout rules above, frame by frame, in every template |
+| `tests/test_music.py` | The music drops 12 to 18 dB under the voice, fades in and out, loops to fill a long ad, and is mixed into the video |
+| `tools/get_fonts.py` | Downloads the ad fonts (SIL Open Font License) into `assets/fonts/` |
 
 ## The job format
 
@@ -105,6 +125,8 @@ The swipe (`motion`) is one of:
 
 ### body scenes
 - **`auto`**: `true` lets the director choose the move, and the zoom band when the move is a zoom.
+- **`tap`**: `{"word": 0, "at": [x, y], "press": true}` rings the spot `at` (shares of the screen) as word `word` of the line is said. With `press`, a fingertip taps it too. **`focus`**: `[x, y]`, a spot the scene zooms towards. The director fills both.
+- **`clip`**: `[from, to]`, the seconds of a screen recording that the scene plays. The stretch is played between half and double speed to fit the line. The director fills it.
 - **`sfx`**: the scene's sounds, replacing the defaults. `[{"sound": "whoosh"}]` lands on the scene's move; `[{"sound": "tap", "word": 2}]` lands on a word of the line, counted from 0. The director writes these.
 
 ### body motions
@@ -117,7 +139,10 @@ The swipe (`motion`) is one of:
 | `swipe` | A card cutout flies off: `card`, `dir` |
 
 ### Other fields
-- **`voice`**: an ElevenLabs voice. `id`, `model` (default `eleven_v4`), `seed`, `speed`, `stability` and `similarity`.
+- **`template`**: how the ad looks (`templates.py`). `showcase` is the default. `original` is the StockMatcherAI look, kept only for the golden test.
+- **`music`**: `{"mood": "upbeat"}` (or `calm`, `warm`, `playful`, `energetic`). Without a mood, the music suits the app's category. `false` means no music.
+- **`brand.font`**: a font from `assets/fonts/` for headings (`inter`, `manrope`, `dmsans`, `sora`, `outfit`, `nunito`, `fraunces`, `spacegrotesk`, `jakarta`, `bricolage`).
+- **`voice`**: an ElevenLabs voice. `id`, `model` (default `eleven_v4`), `seed`, `speed`, `stability`, `similarity` and `style`.
 - **`brief`**: `{one_liner, comparison, category}`, what the director and the quality check judge claims against.
 - **`display`**: extra spoken-to-written spellings for captions, such as `{"P.E.": "P/E"}`. Dotted letters like "A.I." are always shown as "AI".
 - **`hook_reveal`**: `all` (the default) puts the whole hook on screen from the first frame, for viewers who decide with the sound off. `spoken` brings each word in as it's said, the original look the golden test uses.
@@ -147,6 +172,7 @@ A preview writes one `<hook>-preview.jpg` strip per hook: one frame from each sc
 
 ## Licences
 
-- `assets/fonts/Inter.ttf` is under the SIL Open Font License (`OFL.txt`).
+- `assets/fonts/*.ttf` are under the SIL Open Font License: `OFL.txt` for Inter, and `licenses/` for the others (from the google/fonts repository, `tools/get_fonts.py`).
+- Music beds are composed per set with ElevenLabs Music. Its terms (elevenlabs.io/music-terms) allow all online and offline commercial use on paid plans, without attribution, except film, TV, radio and studio games. They forbid building a music library, so no tracks are kept between sets. Keep ElevenLabs on a paid plan.
 - `assets/sfx/*.wav` were generated with ElevenLabs sound effects (`tools/make_sfx.py`). ElevenLabs says its sound effects are royalty-free for commercial projects, and paid plans need no attribution (elevenlabs.io/sound-effects/commercial). Keep them on a paid plan.
 - `assets/hand-phone.png` comes from an AI image generated in Canva. **Check Canva's terms cover commercial use in a product before charging for the hand opening.**

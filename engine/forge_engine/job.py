@@ -2,14 +2,14 @@
 
 A job is JSON (see engine/README.md for the full format):
 
-    brand    name, spoken_name, icon (a screen key), theme
+    brand    name, spoken_name, icon (a screen key), theme, font
     screens  key -> {path, kind: image | video | card | icon, status_bar}
     hooks    [{id, say, benefit, screen, accent_from, voice?}]  voice: prerecorded audio + words
     opening  {style: hand | phone | rise, motion: page | card, screens, cards}
-    body     [{say, head, screen, motion: rise | page | zoom | play | swipe, ...}]
+    body     [{say, head, screen, motion: rise | page | zoom | play | swipe, tap, focus, clip, ...}]
     cta      {say, button, lines, headline}
-    voice    {id, model, seed, speed, stability, similarity}
-    disclaimer, display, outputs, effects, hook_reveal: all | spoken
+    voice    {id, model, seed, speed, stability, similarity, style}
+    template, music, disclaimer, display, outputs, effects, hook_reveal: all | spoken
 
 Paths are relative to the job file. Every hook in a job shares the body and the CTA, so a
 test compares only the hooks.
@@ -18,7 +18,8 @@ import json
 import os
 import re
 
-from . import theme as themes
+from . import styles, theme as themes
+from .render import FONT_FILES
 
 MOTIONS = {'rise', 'page', 'zoom', 'play', 'swipe'}
 
@@ -40,12 +41,17 @@ class Job:
         self.spoken_name = clean(brand.get('spoken_name')) or self.name
         self.icon = brand.get('icon')
         self.theme = themes.build(brand.get('theme'))
+        # A font from assets/fonts for headings, and one for captions and the rest
+        self.font = brand.get('font') if brand.get('font') in FONT_FILES else 'inter'
+        self.body_font = 'dmsans' if self.font == 'fraunces' else self.font
         self.display = dict(data.get('display') or {})
         # The voice says spoken_name (the Studio writes it into the call to action), but captions
         # write the name. Only a one-word spoken name, since captions are written word by word.
         if self.spoken_name != self.name and ' ' not in self.spoken_name:
             self.display.setdefault(self.spoken_name, self.name)
         self.disclaimer = clean(data.get('disclaimer')) or None
+        b = data.get('brief') or {}
+        self.category = styles.category(b.get('store_category'), b.get('category'), b.get('one_liner'), self.name)
 
         self.screens = {}
         for key, spec in (data.get('screens') or {}).items():
@@ -108,19 +114,12 @@ class Job:
                 if len(op.get('screens') or []) < 2 or len(op.get('cards') or []) < 2:
                     raise JobError('a card opening needs two deck screens and two cards')
             else:
-                shots = [k for k in op.get('screens') or [] if k in self.screens]
-                # Not enough screens chosen: borrow the body's, in order
-                for s in self.body:
-                    if len(shots) >= 3:
-                        break
-                    if s.get('screen') in self.screens and self.screens[s['screen']]['kind'] == 'image' and s['screen'] not in shots:
-                        shots.append(s['screen'])
-                while shots and len(shots) < 3:
-                    shots.append(shots[-1])
-                if not shots:
-                    op['style'] = 'rise'
-                op['screens'] = shots
+                op['screens'] = self.opening_screens(op.get('screens') or [])
         self.opening = op
+        self.template = data.get('template') or 'showcase'
+        # The music bed under the voice (music.py): a mood, or False for none
+        m = data.get('music', True)
+        self.music = False if m is False or (isinstance(m, dict) and m.get('mood') == 'none') else (m if isinstance(m, dict) else {})
 
         v = dict(data.get('voice') or {})
         v.setdefault('id', 'JBFqnCBsd6RMkjVDRZzb')
@@ -157,15 +156,27 @@ class Job:
             if not s.get('screen'):
                 raise JobError('every body scene needs a screen')
 
+    def opening_screens(self, picked):
+        """The screens the opening swipes through: up to two the body doesn't show later, then the
+        screen the first scene opens on, so the hook flows straight into it. A screen a later scene
+        shows first never appears early, then disappears again while an earlier one plays."""
+        first = self.body[0]['screen']
+        later = {s['screen'] for s in self.body[1:]} - {first}
+        shots = []
+        for k in list(picked) + list(self.screens):
+            spec = self.screens.get(k)
+            if len(shots) >= 2:
+                break
+            if spec and spec['kind'] == 'image' and k not in later and k != first and k not in shots:
+                shots.append(k)
+        return shots + [first]
+
     def hook_screen(self, hook):
-        """The screen behind a hook: its own, else the opening's, else the first scene's."""
+        """The screen behind a hook: its own, else the first scene's, which the hook leads into."""
         for k in (hook.get('screen'), hook.get('still_screen')):
             if k:
                 return k
-        op = self.opening.get('screens') or []
-        if op:
-            return op[min(1, len(op) - 1)]
-        return next(s['screen'] for s in self.body if self.screens[s['screen']]['kind'] == 'image')
+        return self.body[0]['screen']
 
     def still_screen(self, hook):
         k = hook.get('still_screen') or self.hook_screen(hook)

@@ -55,13 +55,14 @@ def to_words(al):
 
 
 def synthesize(text, cfg, key, seed):
+    settings = {'stability': cfg.get('stability', .5), 'similarity_boost': cfg.get('similarity', .75), 'speed': cfg.get('speed', 1.0)}
+    if cfg.get('style') is not None:
+        settings['style'] = cfg['style']  # left out, the voice keeps its own
     r = post(f"{API}/text-to-speech/{cfg['id']}/with-timestamps",
              params={'output_format': 'mp3_44100_128'},
              headers={'xi-api-key': key, 'Content-Type': 'application/json'},
              json={'text': text, 'model_id': cfg.get('model', 'eleven_v4'), 'seed': seed,
-                   'voice_settings': {'stability': cfg.get('stability', .5),
-                                      'similarity_boost': cfg.get('similarity', .75),
-                                      'speed': cfg.get('speed', 1.0)}},
+                   'voice_settings': settings},
              timeout=120)
     if r.status_code != 200:
         raise VoiceError(f'ElevenLabs text-to-speech failed ({r.status_code}): {r.text[:300]}')

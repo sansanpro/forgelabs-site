@@ -3,7 +3,10 @@
     direct(job)            looks at each body scene's screenshot and line, and decides what the
                            customer left on auto: the move, the band to zoom into, the heading,
                            and which moments get a sound (a whoosh on a real scene change, a tap
-                           on the word where something is tapped). Returns a new Job.
+                           on the word where something is tapped). It also finds the spot on the
+                           screen each line names, so the ad taps or rings it as the word is said,
+                           and the stretch of a screen recording that shows what the line says.
+                           Returns a new Job.
     review(job, ads, ...)  looks at frames of the rendered ads with the script and the brief, and
                            finds text that's cut off or hard to read, zooms that miss what the line
                            talks about, headings that don't match, claims the brief doesn't support
@@ -102,12 +105,22 @@ Headings (only where the scene's heading is empty): at most 28 characters of tex
 screen that sharpen what the line says, in the line's own terms. Never add a claim, number or
 feature the line and brief don't state. Leave it empty if the screen already says it clearly.
 
+What the viewer sees must match what the voice says at that moment:
+- point_x, point_y: the spot on the screenshot the line names (a button, a checkbox, a number, a
+  chart), as fractions of its width and height from the top left; -1 for both if the line names
+  nothing you can point at. point_word: the index of the word that names it (the [n] before each
+  word), or -1. The ad rings that spot, or taps it, as the word is said.
+- tap_word: the index of the word where the line describes tapping, ticking, checking or pressing
+  something on screen, or -1. Most scenes have none. With a tap_word, point at what's tapped.
+- For a screen recording you get frames with their times instead of one screenshot: give
+  clip_start and clip_end, the seconds of the recording that show what the line says (at least
+  1.5 s apart; the ad speeds up or slows down that stretch to fit the line), and -1 for the point.
+  For a screenshot, give -1 for both.
+
 Sounds, kept rare so each one lands (about three in a whole ad):
 - whoosh: true only where something visibly moves: a "page" swipe, or a cut to a different screen.
   Never on two scenes in a row unless both are swipes.
-- tap_word: the index of the word where the line describes tapping, ticking or pressing something
-  on screen (the [n] before each word), or -1. Most scenes have none.
-No other sounds: the end card has its own."""
+- A tap sound plays on tap_word by itself. No other sounds: the end card has its own."""
 
 DIRECTOR_SCHEMA = {
     'type': 'object',
@@ -122,9 +135,15 @@ DIRECTOR_SCHEMA = {
                 'head': {'type': 'string'},
                 'whoosh': {'type': 'boolean'},
                 'tap_word': {'type': 'integer'},
+                'point_x': {'type': 'number'},
+                'point_y': {'type': 'number'},
+                'point_word': {'type': 'integer'},
+                'clip_start': {'type': 'number'},
+                'clip_end': {'type': 'number'},
                 'why': {'type': 'string'},
             },
-            'required': ['scene', 'motion', 'zoom_top', 'zoom_bottom', 'head', 'whoosh', 'tap_word', 'why'],
+            'required': ['scene', 'motion', 'zoom_top', 'zoom_bottom', 'head', 'whoosh', 'tap_word', 'point_x', 'point_y',
+                         'point_word', 'clip_start', 'clip_end', 'why'],
             'additionalProperties': False,
         }},
     },
@@ -146,8 +165,14 @@ def direction_prompt(job, S):
             f"Move: {'auto' if auto else s['motion'] + ' (fixed)'}"
             f"{'; the previous scene shows the same screen' if prev == s['screen'] else ''}\n"
             f"Heading: {repr(head) + ' (fixed)' if head else 'empty'}\n"
-            f"Screen ({'a screen recording, first frame' if kind == 'video' else 'screenshot'}):")})
-        content.append(image(S.phone(s['screen'])))
+            f"Screen ({'a screen recording, ' + format(S.length(s['screen']), '.1f') + ' s long, frames below' if kind == 'video' else 'screenshot'}):")})
+        if kind == 'video':
+            n = S.length(s['screen'])
+            for at in [0, n * .25, n * .5, n * .75, max(0, n - .2)]:
+                content.append({'type': 'text', 'text': f'at {at:.1f} s:'})
+                content.append(image(S.phone(s['screen'], frame=S.still_frame(s['screen'], at)), 640))
+        else:
+            content.append(image(S.phone(s['screen'])))
         prev = s['screen']
     content.append({'type': 'text', 'text': '\nDecide every scene, in order. For a fixed move answer "keep"; '
                     'zoom_top and zoom_bottom are ignored unless the move is zoom.'})
@@ -180,8 +205,18 @@ def apply_direction(job, answer):
             s['head'] = jobs.clean(a['head'])[:28]
         sfx = [{'sound': 'whoosh'}] if a['whoosh'] else []
         n = len(s['say'].split())
-        if 0 <= a['tap_word'] < n:
-            sfx.append({'sound': 'tap', 'word': a['tap_word']})
+        tap, word = a.get('tap_word', -1), a.get('point_word', -1)
+        if 0 <= tap < n:
+            sfx.append({'sound': 'tap', 'word': tap})
+        x, y = a.get('point_x', -1), a.get('point_y', -1)
+        if kind != 'video' and 0 <= x <= 1 and 0 <= y <= 1 and not s.get('tap'):
+            s['focus'] = [round(x, 3), round(y, 3)]
+            on = tap if 0 <= tap < n else word if 0 <= word < n else None
+            if on is not None:
+                s['tap'] = {'word': on, 'at': s['focus'], 'press': 0 <= tap < n}
+        c0, c1 = a.get('clip_start', -1), a.get('clip_end', -1)
+        if kind == 'video' and 0 <= c0 < c1 and not s.get('clip'):
+            s['clip'] = [round(c0, 2), round(c1, 2)]
         s['sfx'] = sfx
         prev = s['screen']
     return jobs.Job(data, job.base)

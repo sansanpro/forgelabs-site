@@ -39,9 +39,10 @@ def fixture():
     return jobs.Job(data, HERE)
 
 
-def scene(n, motion='keep', top=-1, bottom=-1, head='', whoosh=False, tap=-1):
+def scene(n, motion='keep', top=-1, bottom=-1, head='', whoosh=False, tap=-1, point=(-1, -1), word=-1, clip=(-1, -1)):
     return {'scene': n, 'motion': motion, 'zoom_top': top, 'zoom_bottom': bottom, 'head': head,
-            'whoosh': whoosh, 'tap_word': tap, 'why': 'test'}
+            'whoosh': whoosh, 'tap_word': tap, 'point_x': point[0], 'point_y': point[1], 'point_word': word,
+            'clip_start': clip[0], 'clip_end': clip[1], 'why': 'test'}
 
 
 def images(content):
@@ -51,8 +52,8 @@ def images(content):
 def test_director():
     job = fixture()
     fake = FakeClaude({agents.DIRECTOR: {'scenes': [
-        scene(1, 'zoom', head='ignored, fixed heading', tap=1),   # a recording: the move stays play
-        scene(2, 'zoom', .62, .3, head='never shown', whoosh=True),  # auto: zoom, band given upside down
+        scene(1, 'zoom', head='ignored, fixed heading', tap=1, point=(.2, .3), clip=(1.0, 4.2)),  # a recording: the move stays play
+        scene(2, 'zoom', .62, .3, head='never shown', whoosh=True, point=(.5, .4), word=1),  # auto: zoom, band given upside down
         scene(3, 'page', head='Friends keep you going, every single day', whoosh=True),  # auto, empty heading
         scene(4, 'rise'),                                           # fixed zoom: kept
     ]}})
@@ -60,13 +61,16 @@ def test_director():
     new, answer = agents.direct(job, S, fake)
     S.close()
     call = fake.calls[0]
-    assert images(call['messages'][0]['content']) == 4, 'one screenshot per scene'
+    assert images(call['messages'][0]['content']) == 3 + 5, 'a screenshot per scene, five frames of the recording'
+    assert 'a screen recording, 5.0 s long' in ' '.join(b.get('text', '') for b in call['messages'][0]['content'])
     text = ' '.join(b.get('text', '') for b in call['messages'][0]['content'])
     assert 'Scene 2: says [0]Every [1]streak' in text and 'Move: auto' in text and 'play (fixed)' in text
     assert call['output_config']['format']['schema'] is agents.DIRECTOR_SCHEMA
     b = new.body
     assert b[0]['motion'] == 'play' and b[0]['head'] == 'Tap to tick it off'
     assert b[0]['sfx'] == [{'sound': 'tap', 'word': 1}]
+    assert b[0]['clip'] == [1.0, 4.2] and 'tap' not in b[0], 'a recording is cut to the line; it shows its own taps'
+    assert b[1]['focus'] == [.5, .4] and b[1]['tap'] == {'word': 1, 'at': [.5, .4], 'press': False}, 'the named spot is ringed'
     assert b[1]['motion'] == 'zoom' and b[1]['zoom'] == [.3, .62] and b[1]['head'] == 'See your streaks'
     assert b[2]['motion'] == 'page' and b[2]['from'] == 'stats' and len(b[2]['head']) <= 28
     assert b[2]['sfx'] == [{'sound': 'whoosh'}]

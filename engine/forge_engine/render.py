@@ -1,11 +1,22 @@
 """Draws the frames of a 9:16 ad, and encodes videos, review strips and stills.
 
-Generalized from the StockMatcherAI renderer (docs/HOW-THE-ADS-ARE-MADE.md, section 6). The
-theme, screens, scenes and copy come from the job instead of hard-coded files; the layout,
-timing, captions and the hand-held cold open are the same.
+Generalized from the StockMatcherAI renderer (docs/HOW-THE-ADS-ARE-MADE.md, section 6). The theme,
+screens, scenes and copy come from the job; how each scene looks (where the phone and the text go,
+how one scene turns into the next, the captions, the end card) comes from the job's template
+(templates.py). This file has what every template shares.
 
-Text stays inside the 9:16 safe zone (top 14%, bottom 35%, sides 6%); only the phone runs
-below it.
+Rules every template keeps, which tests/test_render_checks.py checks frame by frame through
+Ad.trace:
+- Text stays inside the 9:16 safe zone's top and sides (top 14%, sides 6%).
+- In a body scene the phone's screen ends above the lower third (VIEW_B) and the captions start at
+  the top of it (CAP_TOP), so a caption never covers the app.
+- The app is only ever shown in its phone, drawn or held in the hand photo. A zoom enlarges the
+  phone, frame and all, and crops it at the edges of its space; it never floats a bare screenshot.
+- A heading that types out finishes at least half a second before its scene cuts away, or fades
+  in instead when the scene is too short to type it.
+- No frame shows a screen before the scene that first shows it: the opening swipes end on the
+  first scene's screen (job.Job.opening_screens), and a swipe out of a recording starts from the
+  frame it stopped on.
 """
 import math
 import os
@@ -13,7 +24,7 @@ import re
 import subprocess
 
 import imageio_ffmpeg
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), 'assets')
@@ -21,34 +32,61 @@ FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
 W, H, FPS = 1080, 1920, 30
 SAFE_T, SAFE_B, SAFE_X = 269, 1248, 66
+CAP_TOP = 1290  # the lower third starts at 1280; captions sit at the top of it
+CAP_W = 800     # the widest a caption runs, clear of the buttons platforms put down the right edge
+VIEW_B = 1262   # the lowest a phone's screen reaches in a body scene
 LEVELS = {'whoosh': .45, 'tap': .5, 'typing': .35, 'hit': .6}  # each sound's level in the effects mix
-TAP_WORD = re.compile(r"^(tap|taps|tapped|tapping|tick|ticks|press|presses|click|clicks)\b", re.I)
+TAP_WORD = re.compile(r"^(tap|taps|tapped|tapping|tick|ticks|ticked|press|presses|pressed|click|clicks|"
+                      r"check|checks|checked|swipe|swipes|swiped)\b", re.I)
 
 
 # ---------- text ----------
+FONT_FILES = {  # tools/get_fonts.py; fonts.py says what each is for
+    'inter': 'Inter.ttf', 'manrope': 'manrope.ttf', 'dmsans': 'dmsans.ttf', 'sora': 'sora.ttf',
+    'outfit': 'outfit.ttf', 'nunito': 'nunito.ttf', 'fraunces': 'fraunces.ttf',
+    'spacegrotesk': 'spacegrotesk.ttf', 'jakarta': 'jakarta.ttf', 'bricolage': 'bricolage.ttf',
+}
+
 fonts = {}
-def F(size, weight=700):
-    k = (size, weight)
+def F(size, weight=700, family='inter'):
+    k = (size, weight, family)
     if k not in fonts:
-        f = ImageFont.truetype(os.path.join(ASSETS, 'fonts', 'Inter.ttf'), size)
-        f.set_variation_by_axes([min(32, max(14, size)), weight])
+        f = ImageFont.truetype(os.path.join(ASSETS, 'fonts', FONT_FILES.get(family, 'Inter.ttf')), size)
+        values = []
+        for a in f.get_variation_axes():
+            name = a['name'].decode() if isinstance(a['name'], bytes) else str(a['name'])
+            name = name.lower()
+            if name == 'weight':
+                v = weight
+            elif name.startswith('optical'):
+                v = min(32, max(14, size)) if family == 'inter' else size
+            elif name == 'wonky':
+                v = 0
+            else:
+                v = a['default']
+            values.append(max(a['minimum'], min(a['maximum'], v)))
+        if values:
+            f.set_variation_by_axes(values)
         fonts[k] = f
     return fonts[k]
 
 sprites = {}
-def sprite(text, size, color, weight=700):
-    k = (text, size, color, weight)
+def sprite(text, size, color, weight=700, family='inter', stroke=0, stroke_fill=(0, 0, 0)):
+    k = (text, size, tuple(color), weight, family, stroke, tuple(stroke_fill))
     if k not in sprites:
-        f = F(size, weight)
+        if len(sprites) > 6000:
+            sprites.clear()  # a worker renders many ads in one process
+        f = F(size, weight, family)
         asc, desc = f.getmetrics()
-        im = Image.new('RGBA', (int(f.getlength(text)) + 8, asc + desc + 6), (0, 0, 0, 0))
-        ImageDraw.Draw(im).text((0, 0), text, font=f, fill=color + (255,))
+        im = Image.new('RGBA', (int(f.getlength(text)) + 8 + 2 * stroke, asc + desc + 6 + 2 * stroke), (0, 0, 0, 0))
+        ImageDraw.Draw(im).text((stroke, stroke), text, font=f, fill=tuple(color) + (255,), stroke_width=stroke,
+                                stroke_fill=tuple(stroke_fill) + (255,) if stroke else None)
         sprites[k] = im
     return sprites[k]
 
-def fit_size(text, size, width, weight=700, floor=30):
+def fit_size(text, size, width, weight=700, floor=30, family='inter'):
     """The largest size up to `size` at which one line of text fits the width."""
-    while size > floor and F(size, weight).getlength(text) > width:
+    while size > floor and F(size, weight, family).getlength(text) > width:
         size -= 4
     return size
 
@@ -96,9 +134,9 @@ def shown(word, display):
     if m: return m.group(1).replace('.', '') + m.group(2)
     return word
 
-def wrap(words, size, width, weight=700, display=None):
+def wrap(words, size, width, weight=700, display=None, family='inter'):
     display = display or {}
-    f = F(size, weight); lines = [[]]; cur = 0
+    f = F(size, weight, family); lines = [[]]; cur = 0
     sp = f.getlength(' ')
     for w in words:
         l = f.getlength(shown(w, display))
@@ -216,6 +254,13 @@ class Recording:
             self.proc.kill(); self.proc.wait(); self.proc = None
 
 
+def video_length(path):
+    """A recording's length in seconds (0 when it can't be read)."""
+    r = subprocess.run([FFMPEG, '-hide_banner', *SAFE_INPUT, '-i', path], capture_output=True, encoding='utf-8', errors='replace')
+    m = re.search(r'Duration: (\d+):(\d+):(\d+(?:\.\d+)?)', r.stderr)
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
+
+
 class Screens:
     """The job's screens, prepared once for the drawn phone and for the hand photo.
 
@@ -226,10 +271,14 @@ class Screens:
         self.specs = specs
         self.cache = {}
         self.readers = {}
+        self.posters = {}  # key -> the moment of a recording that stands for it as a still
 
     def spec(self, key):
         if key not in self.specs: raise KeyError(f'unknown screen {key}')
         return self.specs[key]
+
+    def is_video(self, key):
+        return self.spec(key).get('kind') == 'video'
 
     def _open(self, key):
         k = ('open', key)
@@ -267,21 +316,29 @@ class Screens:
             self.readers[k] = Recording(self.spec(key)['path'], SCREEN_W, SCREEN_H)
         return self.readers[k]
 
-    def still_frame(self, key):
-        """A screen as a still: the image, or a recording's first frame."""
-        if self.spec(key).get('kind') == 'video':
-            k = ('first', key)
+    def length(self, key):
+        k = ('length', key)
+        if k not in self.cache:
+            self.cache[k] = video_length(self.spec(key)['path'])
+        return self.cache[k]
+
+    def still_frame(self, key, at=None):
+        """A screen as a still: the image, or a recording's frame at `at` seconds (by default the
+        moment the ad first plays it, else half a second in)."""
+        if self.is_video(key):
+            at = self.posters.get(key, .5) if at is None else at
+            k = ('first', key, round(at, 2))
             if k not in self.cache:
                 r = Recording(self.spec(key)['path'], SCREEN_W, SCREEN_H)
-                self.cache[k] = r.frame(.5); r.close()
+                self.cache[k] = r.frame(at); r.close()
             return self.cache[k]
         return None
 
-    def phone(self, key, frame=None):
+    def phone(self, key, frame=None, at=None):
         """The screen at SCREEN_W x SCREEN_H, without the island (the phone draws that)."""
         if frame is None:
-            frame = self.still_frame(key)
-            k = ('phone', key)
+            frame = self.still_frame(key, at)
+            k = ('phone', key, round(self.posters.get(key, .5) if at is None else at, 2) if frame is not None else None)
             if k in self.cache: return self.cache[k]
         else:
             k = None
@@ -307,11 +364,11 @@ class Screens:
         best = max(range(n - span + 1), key=lambda i: sum(rows[i:i + span]))
         return round(best / n, 3), round((best + span) / n, 3)
 
-    def hand(self, key, w, h, frame=None):
+    def hand(self, key, w, h, frame=None, at=None):
         """The screen for the hand photo's w x h screen box."""
         if frame is None:
-            frame = self.still_frame(key)
-            k = ('hand', key, w, h)
+            frame = self.still_frame(key, at)
+            k = ('hand', key, w, h, round(self.posters.get(key, .5) if at is None else at, 2) if frame is not None else None)
             if k in self.cache: return self.cache[k]
         else:
             k = None
@@ -340,15 +397,40 @@ class Screens:
 
 
 # A view is what the phone shows at one moment:
-#   ('static', key)                     a screen
+#   ('static', key)                     a screen (a recording's frame at .5 s)
+#   ('poster', key, t)                  a recording's frame at t seconds, as a still
 #   ('card', base, card, dx, rot)       a card flying off a deck screen (dx: share of the width)
-#   ('page', a, b, q)                   swiping from screen a to screen b, q from 0 to 1
+#   ('page', a, b, q[, a_t])            swiping from screen a to screen b, q from 0 to 1; a_t: the
+#                                       moment of recording a to swipe away from
 #   ('video', key, t, owner)            a recording, t seconds in
+
+def view_keys(view):
+    """The screens a view puts on the phone."""
+    kind = view[0]
+    if kind == 'card': return [view[1], view[2]]
+    if kind == 'page':
+        q = view[3]
+        return [view[1]] if q <= 0 else [view[2]] if q >= 1 else [view[1], view[2]]
+    return [view[1]]
+
+def view_id(view):
+    """A key for caching what a still view looks like, or None when it moves."""
+    if view[0] == 'static': return ('static', view[1])
+    if view[0] == 'poster': return ('poster', view[1], round(view[2], 2))
+    return None
+
+def _page_side(S, key, at, w=None, h=None):
+    if at is not None and S.is_video(key):
+        frame = S.recording(key, ('page-out', key)).frame(at)
+        return S.phone(key, frame=frame) if w is None else S.hand(key, w, h, frame=frame)
+    return S.phone(key) if w is None else S.hand(key, w, h)
 
 def phone_view(S, view):
     kind = view[0]
     if kind == 'static':
         return S.phone(view[1])
+    if kind == 'poster':
+        return S.phone(view[1], at=view[2])
     if kind == 'card':
         _, base, card, dx, rot = view
         im = S.phone(base).copy()
@@ -357,12 +439,13 @@ def phone_view(S, view):
         im.paste(r, ((SHOT_W - r.width) // 2 + int(dx * SHOT_W), BAND + CARD_TOP - (r.height - c.height) // 2), r)
         return im
     if kind == 'page':
-        _, a, b, q = view
-        if q <= 0: return S.phone(a)
+        a, b, q = view[1:4]
+        at = view[4] if len(view) > 4 else None
+        if q <= 0: return _page_side(S, a, at)
         if q >= 1: return S.phone(b)
         off = int(q * SCREEN_W)
         im = Image.new('RGB', (SCREEN_W, SCREEN_H))
-        im.paste(S.phone(a), (-off, 0))
+        im.paste(_page_side(S, a, at), (-off, 0))
         im.paste(S.phone(b), (SCREEN_W - off, 0))
         return im
     _, key, t, owner = view
@@ -370,30 +453,34 @@ def phone_view(S, view):
 
 SCREEN_MASK = None
 
-def make_shell(screen):
-    """The phone: a black body, the screen with rounded corners, and the island."""
+def make_shell(screen, frame=True):
+    """The phone: a black body, the screen with rounded corners, and the island. Without its
+    frame (tests only), just the screen."""
     global SCREEN_MASK
     if SCREEN_MASK is None: SCREEN_MASK = rounded_mask((SCREEN_W, SCREEN_H), 136)
     im = Image.new('RGBA', (PHONE_W, PHONE_H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle((0, 0, PHONE_W - 1, PHONE_H - 1), 170, fill=(10, 6, 8, 255), outline=(84, 70, 76, 255), width=5)
+    if frame:
+        d.rounded_rectangle((0, 0, PHONE_W - 1, PHONE_H - 1), 170, fill=(10, 6, 8, 255), outline=(84, 70, 76, 255), width=5)
     scr = screen.convert('RGBA')
     scr.putalpha(SCREEN_MASK)
     im.alpha_composite(scr, (BEZEL, BEZEL))
-    d.rounded_rectangle((BEZEL + SHOT_W // 2 - 190, BEZEL + 36, BEZEL + SHOT_W // 2 + 190, BEZEL + 140), 52, fill=(0, 0, 0, 255))
+    if frame:
+        d.rounded_rectangle((BEZEL + SHOT_W // 2 - 190, BEZEL + 36, BEZEL + SHOT_W // 2 + 190, BEZEL + 140), 52, fill=(0, 0, 0, 255))
     return im
 
-def shell(S, view):
-    if view[0] != 'static':
-        return make_shell(phone_view(S, view))
-    k = ('shell', view[1])
+def shell(S, view, frame=True):
+    k = view_id(view)
+    if k is None:
+        return make_shell(phone_view(S, view), frame)
+    k = ('shell', k, frame)
     if k not in S.cache:
-        S.cache[k] = make_shell(phone_view(S, view))
+        S.cache[k] = make_shell(phone_view(S, view), frame)
     return S.cache[k]
 
 def draw_phone(fr, S, view, top, width, crop=None, room=0):
-    """Draws the phone at `top`. crop = (y0, y1) as shares of the phone: zooms that band of
-    the screen to the full width, centred in `room`."""
+    """The original look's phone (legacy.py and the stills): draws it at `top`. crop = (y0, y1)
+    as shares of the phone: zooms that band of the screen to the full width, centred in `room`."""
     src = shell(S, view)
     scale = width / PHONE_W
     if crop:
@@ -420,6 +507,8 @@ def hand_view(S, view, w, h):
     kind = view[0]
     if kind == 'static':
         return S.hand(view[1], w, h)
+    if kind == 'poster':
+        return S.hand(view[1], w, h, at=view[2])
     if kind == 'card':
         _, base, card, dx, rot = view
         shot = S.raw(base).copy()
@@ -428,42 +517,139 @@ def hand_view(S, view, w, h):
         shot.paste(r, ((SHOT_W - r.width) // 2 + int(dx * SHOT_W), CARD_TOP - (r.height - c.height) // 2), r)
         return S.hand(base, w, h, frame=shot)
     if kind == 'page':
-        _, a, b, q = view
-        if q <= 0: return S.hand(a, w, h)
+        a, b, q = view[1:4]
+        at = view[4] if len(view) > 4 else None
+        if q <= 0: return _page_side(S, a, at, w, h)
         if q >= 1: return S.hand(b, w, h)
         off = int(q * w)
         im = Image.new('RGB', (w, h))
-        im.paste(S.hand(a, w, h), (-off, 0))
+        im.paste(_page_side(S, a, at, w, h), (-off, 0))
         im.paste(S.hand(b, w, h), (w - off, 0))
         return im
     _, key, t, owner = view
     return S.hand(key, w, h, frame=S.recording(key, owner).frame(t))
 
-def hand_comp(S, view):
-    """The hand photo with the screen behind the thumb."""
-    k = ('handcomp', view[1]) if view[0] == 'static' else None
+def hand_photo(S, soft):
+    """hand-phone.png. Soft: the arm fades out towards the photo's bottom and right edges, where it
+    leaves the photo, so a hand small enough to sit above the captions doesn't end in a hard line."""
+    k = ('hand-phone', soft)
+    if k not in S.cache:
+        hand = Image.open(os.path.join(ASSETS, 'hand-phone.png')).convert('RGBA')
+        if soft:
+            w, h = hand.size
+            down = Image.new('L', (1, h)); down.putdata([int(255 * smooth((h - 1 - y) / 300)) for y in range(h)])
+            side = Image.new('L', (w, 1)); side.putdata([int(255 * smooth((w - 1 - x) / 70)) for x in range(w)])
+            fade = ImageChops.multiply(down.resize((w, h)), side.resize((w, h)))
+            hand.putalpha(ImageChops.multiply(hand.getchannel('A'), fade))
+        S.cache[k] = hand
+    return S.cache[k]
+
+def hand_comp(S, view, frame=True, soft=False):
+    """The hand photo with the screen behind the thumb. Without its frame (tests only), just the
+    screen where the photo's screen is."""
+    k = view_id(view)
+    k = ('handcomp', k, frame, soft) if k else None
     if k and k in S.cache: return S.cache[k]
-    hand = S.cache.get('hand-phone')
-    if hand is None:
-        hand = S.cache['hand-phone'] = Image.open(os.path.join(ASSETS, 'hand-phone.png')).convert('RGBA')
+    hand = hand_photo(S, soft)
     x0, y0, x1, y1 = HAND_SCREEN
     w, h = x1 - x0 + 16, y1 - y0 + 16
     im = Image.new('RGBA', hand.size, (0, 0, 0, 0))
-    im.paste(hand_view(S, view, w, h), (x0 - 8, y0 - 8))
-    im.alpha_composite(hand)
+    if frame:
+        im.paste(hand_view(S, view, w, h), (x0 - 8, y0 - 8))
+        im.alpha_composite(hand)
+    else:
+        scr = hand_view(S, view, w, h).crop((8, 8, w - 8, h - 8)).convert('RGBA')
+        scr.putalpha(rounded_mask(scr.size, 40))
+        im.alpha_composite(scr, (x0, y0))
     if k: S.cache[k] = im
     return im
 
 def draw_hand(fr, S, view, top, scale=1.0, dx=0, rot=0):
-    """Draws it with the phone's top edge at `top`."""
+    """The original look's hand (legacy.py): draws it with the phone's top edge at `top`."""
     im = hand_comp(S, view)
     if rot: im = im.rotate(-rot, resample=Image.BILINEAR, center=HAND_PIVOT)
     im = im.resize((int(im.width * scale), int(im.height * scale)), Image.BILINEAR)
     fr.paste(im, (int((W - im.width) / 2 + dx), int(top - HAND_TOP * scale)), im)
 
 
+# ---------- the phone, placed ----------
+# For each kind of device: the screen's box in its image, and the image row of the device's top edge
+GEOM = {'phone': ((BEZEL, BEZEL, BEZEL + SCREEN_W, BEZEL + SCREEN_H), 0),
+        'hand': (HAND_SCREEN, HAND_TOP)}
+
+
+class Placed:
+    """Where device() put the screen: its whole box (screen) and the part left inside the clip
+    (visible), in frame pixels."""
+    def __init__(self, kind, screen, visible, scale):
+        self.kind, self.screen, self.visible, self.scale = kind, screen, visible, scale
+
+    def point(self, fx, fy):
+        x0, y0, x1, y1 = self.screen
+        return x0 + fx * (x1 - x0), y0 + fy * (y1 - y0)
+
+    def shows(self, x, y):
+        v = self.visible
+        return bool(v) and v[0] <= x <= v[2] and v[1] <= y <= v[3]
+
+
+def fit_scale(kind, top, bottom):
+    """The scale that puts the device's top edge at top and the bottom of its screen at bottom."""
+    (_, _, _, sy1), edge = GEOM[kind]
+    return (bottom - top) / (sy1 - edge)
+
+def _turn(x, y, deg, c):
+    """(x, y) turned the way Image.rotate(deg) turns the image, about c."""
+    a = math.radians(deg)
+    dx, dy = x - c[0], y - c[1]
+    return c[0] + dx * math.cos(a) + dy * math.sin(a), c[1] - dx * math.sin(a) + dy * math.cos(a)
+
+def device(fr, S, view, kind, top, sc0, cx=W / 2, z=1.0, focus=(.5, .5), clip=(0, H), rot=0.0, dy=0.0,
+           frame=True, fade=36, alpha=1.0):
+    """Draws the phone (kind 'phone') or the hand holding it ('hand') showing `view`, with the
+    device's top edge at `top` at scale sc0. z > 1 zooms in on `focus` (shares of the screen) and
+    moves it towards the middle of the screen's space, phone and frame together; rows outside
+    `clip` are cut off, fading out over `fade` pixels where the device is cut. Returns a Placed."""
+    src = shell(S, view, frame) if kind == 'phone' else hand_comp(S, view, frame, soft=True)
+    (sx0, sy0, sx1, sy1), edge = GEOM[kind]
+    pivot = HAND_PIVOT if kind == 'hand' else (src.width / 2, src.height)
+    if rot:
+        src = src.rotate(-rot, resample=Image.BILINEAR, center=pivot)
+    fpx, fpy = sx0 + focus[0] * (sx1 - sx0), sy0 + focus[1] * (sy1 - sy0)
+    p1x, p1y = cx - src.width * sc0 / 2 + fpx * sc0, top + (fpy - edge) * sc0
+    sc = sc0 * z
+    k = clamp((z - 1) / .4)
+    mid_y = top + ((sy0 + sy1) / 2 - edge) * sc0
+    ox = p1x + (cx - p1x) * k - fpx * sc
+    oy = p1y + (mid_y - p1y) * k - fpy * sc + dy
+    corners = [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)]
+    if rot:
+        corners = [_turn(x, y, -rot, pivot) for x, y in corners]
+    xs, ys = [ox + x * sc for x, _ in corners], [oy + y * sc for _, y in corners]
+    screen = (min(xs), min(ys), max(xs), max(ys))
+    fx0, fx1 = max(0.0, ox), min(float(W), ox + src.width * sc)
+    fy0, fy1 = max(float(clip[0]), oy), min(float(clip[1]), oy + src.height * sc)
+    if fx1 - fx0 >= 1 and fy1 - fy0 >= 1:
+        size = (max(1, round(fx1 - fx0)), max(1, round(fy1 - fy0)))
+        im = src.resize(size, Image.BILINEAR, box=((fx0 - ox) / sc, (fy0 - oy) / sc, (fx1 - ox) / sc, (fy1 - oy) / sc))
+        cut_top, cut_bottom = fy0 > oy + .5, fy1 < oy + src.height * sc - .5
+        if (fade and (cut_top or cut_bottom)) or alpha < 1:
+            col = Image.new('L', (1, size[1]), 255)
+            px = col.load()
+            for y in range(size[1]):
+                v = 1.0
+                if cut_top and fade: v = min(v, y / fade)
+                if cut_bottom and fade: v = min(v, (size[1] - 1 - y) / fade)
+                px[0, y] = int(255 * clamp(v) * alpha)
+            im.putalpha(ImageChops.multiply(im.getchannel('A'), col.resize(size)))
+        fr.paste(im, (round(fx0), round(fy0)), im)
+    v = (max(screen[0], 0), max(screen[1], clip[0]), min(screen[2], W), min(screen[3], clip[1]))
+    return Placed(kind, screen, v if v[2] > v[0] and v[3] > v[1] else None, sc)
+
+
 # ---------- an ad ----------
 def background(theme):
+    """The original background: the theme colour with a glow across the top."""
     bg = Image.new('RGB', (W, H), theme['bg'])
     g = Image.new('L', (W, H), 0)
     ImageDraw.Draw(g).ellipse((-260, -760, W + 260, 760), fill=255)
@@ -482,18 +668,30 @@ def estimate_words(text, speed=1.0):
     return out
 
 
-class Ad:
+def Ad(job, hook, words, S):
+    """The ad for one hook, drawn by the job's template."""
+    from . import legacy, templates
+    if getattr(job, 'template', 'showcase') == 'original':
+        return legacy.Ad(job, hook, words, S)
+    return Cut(job, hook, words, S)
+
+
+class Cut:
+    """One ad: the hook, the body scenes and the end card on the voice's timeline. The template
+    draws them; this keeps the timeline and draws what every template shares (the phone, captions,
+    headings, taps), recording each frame's contents in self.trace when it's a list."""
     def __init__(self, job, hook, words, S):
-        self.job, self.hook, self.S = job, hook, S
-        self.theme = job.theme
-        self.display = job.display
-        self.bg = background(self.theme)
-        self.words = words
+        from . import templates
+        self.job, self.hook, self.S, self.words = job, hook, S, words
+        self.theme, self.display = job.theme, job.display
+        self.fx = getattr(job, 'effects', {'sfx': False, 'type': False, 'camera': False})
+        self.trace, self.debug, self._t = None, {}, None
+        self.opening = job.opening
         self.end = words[-1]['e'] + 1.2  # the end card holds a moment after the last word, no longer
         scenes = [dict(kind='hook', say=hook['say'], screen=job.hook_screen(hook))]
-        scenes += [dict(s, kind='body') for s in job.body]
+        scenes += [dict(s, kind='body', index=n) for n, s in enumerate(job.body)]
         for s in scenes:
-            if s.get('motion') == 'zoom' and S.spec(s['screen']).get('kind') != 'video':
+            if s.get('motion') == 'zoom' and not S.is_video(s['screen']):
                 z = s.get('zoom') or [0, .3, 1, .7]
                 a, b = (z[1], z[3]) if len(z) == 4 else (z[0], z[1])
                 if S.busy_band(s['screen'], a, b) != (a, b):
@@ -506,27 +704,105 @@ class Ad:
             i += n
         if i != len(words):
             raise ValueError(f'the voice has {len(words)} words but the script has {i}')
+        self.scenes = scenes
+        self.tpl = templates.make(getattr(job, 'template', 'showcase'), self)
         for j, s in enumerate(scenes):
-            s['t0'] = 0 if j == 0 else words[s['a']]['s']
+            s['xf_in'] = self.tpl.xf(j) if j else 0
+            if j == 0:
+                s['t0'] = 0
+            else:
+                # The cut leads the scene's first word by the length of the transition, so the
+                # scene has settled when the word lands, but never before the last word is out
+                start, prev_end = words[s['a']]['s'], words[s['a'] - 1]['e']
+                s['t0'] = min(start, max(prev_end + .04, start - s['xf_in'] * self.tpl.lead))
         for j, s in enumerate(scenes):
             s['t1'] = scenes[j + 1]['t0'] if j + 1 < len(scenes) else self.end + 1
             s['lines'] = self.caption_lines(s)
-        self.scenes = scenes
-        self.opening = job.opening
-        self.hand = self.opening['style'] == 'hand'
-        self.fx = getattr(job, 'effects', {'sfx': False, 'type': False, 'camera': False})
+            self._clip(s)
+            self._tap(s)
+        first = scenes[1]
+        if S.is_video(first['screen']):
+            S.posters[first['screen']] = first['clip'][0]  # the opening ends on the frame the scene starts from
+        self.tpl.ready()
 
-    def caption_lines(self, s):
+    # ----- the timeline -----
+    def _clip(self, s):
+        """A recording's stretch for the scene (clip: [from, to] seconds), played fast or slow,
+        within limits, to fill the scene."""
+        if s['kind'] != 'body' or not self.S.is_video(s['screen']):
+            return
+        c = s.get('clip')
+        if c and len(c) == 2 and c[1] > c[0]:
+            s['rate'] = max(.5, min(2.0, (c[1] - c[0]) / max(.3, s['t1'] - s['t0'])))
+            s['clip'] = [float(c[0]), float(c[1])]
+        else:
+            s['clip'], s['rate'] = [0.0, None], 1.0
+
+    def rec_time(self, s, t):
+        """Where scene s's recording is at time t."""
+        c0, c1 = s.get('clip') or (0.0, None)
+        at = c0 + max(0.0, t - s['t0']) * s.get('rate', 1.0)
+        return min(at, c1) if c1 else at
+
+    def _tap(self, s):
+        """The tap a scene shows: on the word its line names something being tapped (the director's,
+        or the first word like "tap" or "tick"), at the point on the screen it names."""
+        if s['kind'] != 'body':
+            return
+        t = s.get('tap')
+        n = s['b'] - s['a']
+        if isinstance(t, dict) and 0 <= int(t.get('word', -1)) < n:
+            word = int(t['word'])
+        else:
+            word = next((i for i in range(n) if TAP_WORD.match(self.words[s['a'] + i]['w'])), None)
+            t = {} if word is not None else None
+        at = (t or {}).get('at') or s.get('focus')
+        if word is None or not at or len(at) != 2:
+            s['tap'] = None
+            return
+        s['tap'] = {'word': word, 'at': (clamp(float(at[0])), clamp(float(at[1]))), 'press': bool((t or {}).get('press', True)),
+                    't': self.words[s['a'] + word]['s']}
+
+    def scene_at(self, t):
+        for i, s in enumerate(self.scenes):
+            if s['t0'] <= t < s['t1']:
+                return i
+        return None
+
+    def view(self, s, t):
+        key = s['screen']
+        if self.S.is_video(key):
+            return ('video', key, self.rec_time(s, t), id(s))
+        return ('static', key)
+
+    def poster(self, key, s=None):
+        """A screen as a still; a recording at the moment scene s starts playing it."""
+        if self.S.is_video(key):
+            return ('poster', key, (s.get('clip') or [0])[0] if s else 0.0)
+        return ('static', key)
+
+    # ----- what every template draws -----
+    def rec(self, kind, value):
+        if self._t is not None:
+            self._t.setdefault(kind, []).append(value)
+
+    def device(self, fr, view, kind, top, sc0, **kw):
+        p = device(fr, self.S, view, kind, top, sc0, frame=not self.debug.get('no_frame'), **kw)
+        self.rec('device', {'kind': kind, 'screen': p.screen, 'visible': p.visible, 'keys': view_keys(view)})
+        return p
+
+    def caption_lines(self, s, size=None, width=None):
         """The scene's words grouped into caption lines, as (first, end) word indexes."""
-        if s['kind'] == 'hook': return []
-        f = F(48, 700)
-        lines = []; cur = s['a']; width = 0
+        if s['kind'] != 'body': return []
+        size, width = size or self.tpl.cap_size, width or self.tpl.cap_width
+        f = F(size, self.tpl.cap_weight, self.tpl.body_font)
+        lines = []; cur = s['a']; used = 0
         for i in range(s['a'], s['b']):
             w = shown(self.words[i]['w'], self.display)
-            width += f.getlength(w + ' ')
+            used += f.getlength(w + ' ')
             nxt = shown(self.words[i + 1]['w'], self.display) if i + 1 < s['b'] else ''
-            if i == s['b'] - 1 or w[-1] in '.,?' or width + f.getlength(nxt) > 860:
-                lines.append((cur, i + 1)); cur = i + 1; width = 0
+            if i == s['b'] - 1 or w[-1] in '.,?' or used + f.getlength(nxt) > width:
+                lines.append((cur, i + 1)); cur = i + 1; used = 0
         # Never leave one word alone on a line: the line before gives it a companion
         for k in range(1, len(lines)):
             (a, b), (c, d) = lines[k - 1], lines[k]
@@ -534,213 +810,156 @@ class Ad:
                 lines[k - 1], lines[k] = (a, b - 1), (b - 1, d)
         return lines
 
-    def caption(self, fr, t, s):
-        # Word-timed, in the safe zone, over the phone
-        size = 48; f = F(size, 700)
+    def line_at(self, s, t):
+        """The caption line on screen at t, as (first, end), or None."""
         for a, b in s['lines']:
             end = self.words[b]['s'] if b < len(self.words) else 1e9
             if self.words[a]['s'] - .05 <= t < end:
-                words = [shown(self.words[i]['w'], self.display) for i in range(a, b)]
-                total = f.getlength(' '.join(words))
-                x = (W - total) / 2; y = SAFE_B - 92
-                pill = Image.new('RGBA', (int(total + 72), 88), (0, 0, 0, 0))
-                ImageDraw.Draw(pill).rounded_rectangle((0, 0, pill.width - 1, 87), 34, fill=(20, 10, 16, 240))
-                put(fr, pill, x - 36, y - 13)
-                for i, w in zip(range(a, b), words):
-                    on = self.words[i]['s'] - .03 <= t < (self.words[i + 1]['s'] if i + 1 < len(self.words) else 1e9)
-                    put(fr, sprite(w, size, self.theme['highlight'] if on else (255, 255, 255)), x, y)
-                    x += f.getlength(w + ' ')
-                return
+                return a, b
+        return None
 
-    def cold_open(self, fr, s, t, top):
-        """Already moving on frame one: two swipes while the hook is spoken, the first under way
-        at t=0. Card swipes use cutouts (StockMatcherAI); page swipes work with any screens."""
-        op = self.opening
-        sway = math.sin(t * 2.3) * .5
-        q1, q2 = smooth((t + .15) / .5), smooth((t - 1.0) / .45)
-        second = q1 >= 1 and t >= 1.0
-        if op['motion'] == 'card':
-            (b, c), (c1, c2) = op['screens'][:2], op['cards'][:2]
-            view = ('card', c, c2, 1.25 * q2, 16 * q2) if second else ('card', b, c1, 1.25 * q1, 16 * q1)
-            if q2 >= 1: view = ('static', c)
-        else:
-            a, b, c = op['screens'][:3]
-            view = ('page', b, c, q2) if second else ('page', a, b, q1)
-        nudge = q1 * (1 - q1) + q2 * (1 - q2)  # the hand moves with each swipe
-        if self.hand:
-            draw_hand(fr, self.S, view, top, .95, dx=nudge * 40 + sway * 5, rot=nudge * 5 + sway)
-        else:
-            draw_phone(fr, self.S, view, top, 640)
+    def word_on(self, i, t):
+        return self.words[i]['s'] - .03 <= t < (self.words[i + 1]['s'] if i + 1 < len(self.words) else 1e9)
 
-    def hook_frame(self, fr, s, t, text=True):
-        th = self.theme
-        words = s['say'].split()
-        size = 96
-        lines = wrap(words, size, W - 2 * SAFE_X, display=self.display)
-        while len(lines) > 3:
-            size -= 6; lines = wrap(words, size, W - 2 * SAFE_X, display=self.display)
-        lh = int(size * 1.14)
-        ptop = SAFE_T + len(lines) * lh + 46
-        if self.opening['style'] in ('hand', 'phone'):
-            self.cold_open(fr, s, t, ptop)
-        else:
-            p = ease((t - .02) / .5)
-            draw_phone(fr, self.S, self.view(s, t), ptop + (1 - p) * 120, 640)
-        if not text: return
-        y = SAFE_T; i = s['a']; f = F(size)
-        n_q = self.hook.get('accent_from', next((n for n, w in enumerate(words) if w[-1] in '.?'), len(words) - 1) + 1) - 1
-        whole = self.job.hook_reveal == 'all'
-        typing = self.fx['type'] and not whole
-        caret = (SAFE_X, SAFE_T, th['text'])  # where the caret sits: after the last letter typed
-        for line in lines:
-            x = SAFE_X
-            for w in line:
-                st = self.words[i]['s']
-                col = th['accent'] if (i - s['a']) > n_q else th['text']
-                word = shown(w, self.display)
-                if whole:
-                    put(fr, sprite(word, size, col), x, y)
-                elif typing:
-                    a, d = typed_span(st, self.words[i]['e'])
-                    k = int(round(clamp((t - a) / d) * len(word)))
-                    if k:
-                        part = word[:k]
-                        put(fr, sprite(part, size, col), x, y)
-                        caret = (x + f.getlength(part) + 6, y, col)
-                else:
-                    q = ease((t - st + .06) / .24)
-                    if q > 0: put(fr, sprite(word, size, col), x, y + (1 - q) * 26, min(1, q * 1.4))
-                x += f.getlength(word + ' '); i += 1
-            y += lh
-        if typing:
-            last = self.words[s['b'] - 1]
-            busy = self.words[s['a']]['s'] - .04 <= t <= sum(typed_span(last['s'], last['e']))
-            if busy or (t * 2.2) % 1 < .55:  # solid while typing, blinking while waiting
-                cursor(fr, caret[0], caret[1], size, caret[2])
-
-    def view(self, s, t):
-        key = s['screen']
-        if self.S.spec(key).get('kind') == 'video':
-            return ('video', key, max(0, t - s['t0']), id(s))
-        return ('static', key)
-
-    def body_frame(self, fr, s, t, text=True):
-        th = self.theme; t0 = s['t0']
-        p = ease((t - t0) / .35)
-        head = (s.get('head') or '') if text else ''
-        if head:
-            size = fit_size(head, 74 if len(head) < 27 else 62, W - 2 * SAFE_X)
-            if self.fx['type']:
-                a, d = self.head_span(s)
-                k = int(round(clamp((t - a) / d) * len(head)))
-                if k: put(fr, sprite(head[:k], size, th['text']), SAFE_X, SAFE_T)
-                if a <= t < a + d + .7 and (t < a + d or (t * 2.2) % 1 < .55):
-                    cursor(fr, SAFE_X + F(size).getlength(head[:k]) + (6 if k else 0), SAFE_T, size, th['accent'])
-            else:
-                put(fr, sprite(head, size, th['text']), SAFE_X, SAFE_T + (1 - p) * 20, p)
-        motion = s['motion']
-        top = SAFE_T + 118
-        # A slow push-in across the scene, so nothing ever sits perfectly still
-        push = smooth((t - t0) / max(.5, s['t1'] - t0)) * .07 if self.fx['camera'] else 0
-        if motion in ('swipe', 'page'):
-            if motion == 'swipe':
-                sign = 1 if s.get('dir', 'right') == 'right' else -1
-                q = smooth((t - t0 - .15) / .7)
-                view = ('card', s['screen'], s['card'], sign * 1.25 * q, sign * 16 * q)
-            else:
-                sign = 1
-                q = smooth((t - t0 - .15) / .6)
-                view = ('page', s['from'], s['screen'], q)
-            if self.hand:
-                draw_hand(fr, self.S, view, top, 1.15, dx=sign * q * (1 - q) * 40, rot=sign * q * (1 - q) * 5)
-            else:
-                draw_phone(fr, self.S, view, top, 680)
-        elif motion == 'zoom':
-            z = s.get('zoom') or [0, .3, 1, .7]
-            a, b = (z[1], z[3]) if len(z) == 4 else (z[0], z[1])
-            top = SAFE_T + 110
-            view = ('static', s['screen']) if self.S.spec(s['screen']).get('kind') != 'video' else self.view(s, t)
-            if self.fx['camera']:
-                # Zoom in from the whole screen to the band, hold, then pull back out before the next scene
-                q = smooth((t - t0 - .05) / .6) * (1 - smooth((t - (s['t1'] - .55)) / .5))
-                zw = s.get('zoom_w', 948)
-                draw_phone(fr, self.S, view, top, int(640 + (zw - 640) * q), crop=(a * q, 1 - (1 - b) * q), room=SAFE_B - 110 - top)
-            else:
-                q = smooth((t - t0 - .05) / .5)
-                w = int(s.get('zoom_w', 948) * (.86 + .14 * q))
-                draw_phone(fr, self.S, view, top, w, crop=(a, b), room=SAFE_B - 110 - top)
-        else:
-            p2 = ease((t - t0) / .45)
-            if self.hand:
-                draw_hand(fr, self.S, self.view(s, t), top + (1 - p2) * 90 - push * 260, 1.15 * (1 + push), rot=math.sin(t * 2.3) * .5)
-            else:
-                draw_phone(fr, self.S, self.view(s, t), top + (1 - p2) * 90 - push * 120, int(680 * (1 + push)))
-        if text: self.caption(fr, t, s)
-
-    def outro_frame(self, fr, s, t, text=True):
-        th = self.theme; t0 = s['t0']; job = self.job
-        p = ease((t - t0) / .45)
-        icon = self.S.icon(job.icon, 170)
-        y = 372
-        if icon:
-            y = 282
-            put(fr, icon, (W - icon.width) / 2, y + (1 - p) * 26, p)
-            y += icon.height + 30
-        title_size = fit_size(job.name, 108 if not icon else 96, W - 2 * SAFE_X, 800)
-        rows = [(job.name, title_size, th['text'], 800)]
-        for l in job.cta['lines']:
-            rows.append((l, fit_size(l, 50, W - 2 * SAFE_X, 600), th['accent'], 600))
-        for txt, size, col, wg in rows:
-            im = sprite(txt, size, col, wg)
-            put(fr, im, (W - im.width) / 2, y + (1 - p) * 26, p)
-            y += int(size * 1.34)
-        q = ease((t - t0 - .25) / .4)
-        bw, bh = 860, 148
-        by = max(760, y + 40)
-        btn = Image.new('RGBA', (bw, bh), (0, 0, 0, 0))
-        ImageDraw.Draw(btn).rounded_rectangle((0, 0, bw - 1, bh - 1), 40, fill=th['accent'] + (255,))
-        put(fr, btn, (W - bw) / 2, by + (1 - q) * 30, q)
-        label = job.cta['button']
-        lab = sprite(label, fit_size(label, 50, bw - 70), th['on'], 700)
-        put(fr, lab, (W - lab.width) / 2, by + (bh - lab.height) / 2 + (1 - q) * 30, q)
-        if job.disclaimer:
-            d = sprite(job.disclaimer, fit_size(job.disclaimer, 34, W - 2 * SAFE_X, 500), th['text'], 500)
-            put(fr, d, (W - d.width) / 2, SAFE_B - 60, q)
-
-    def draw(self, s, t, fr, text=True):
-        {'hook': self.hook_frame, 'body': self.body_frame, 'outro': self.outro_frame}[s['kind']](fr, s, t, text)
+    def caption(self, fr, t, s, y=CAP_TOP, style=None):
+        """The scene's spoken line, word by word, in the lower third. Not while the scene before is
+        still on screen, so it never lands on the outgoing phone."""
+        if self.debug.get('no_captions') or t < s['t0'] + s['xf_in']:
+            return
+        ln = self.line_at(s, t)
+        if not ln:
+            return
+        rect = self.tpl.draw_caption(fr, t, s, ln, y, style or self.tpl.caption)
+        if rect:
+            self.rec('caption', rect)
 
     def head_span(self, s):
-        """When a scene's heading types out: (start, duration)."""
-        return s['t0'] + .1, .05 + .032 * len(s.get('head') or '')
+        """When a scene's heading appears: (start, duration, typed). Typing speeds up with a short
+        scene so the whole heading is on screen at least half a second before the cut; when that
+        would be faster than reads as typing, it fades in instead, and in a scene too short even
+        for that it's there from the scene's first frame."""
+        n = len(s.get('head') or '')
+        a = s['t0'] + .1 + s['xf_in'] * .5
+        last = s['t1'] - .5
+        d = .05 + .032 * n
+        if a + d > last:
+            d = last - a
+        if not self.fx['type'] or d < .3 or n / max(d, 1e-3) > 55:
+            a = max(s['t0'], min(a, last - .25))
+            return a, max(.001, min(.25, last - a)), False
+        return a, d, True
 
-    def frame(self, t, xf=None):
-        cam = self.fx['camera']
-        xf = xf or (.3 if cam else .2)
-        for i, s in enumerate(self.scenes):
-            if s['t0'] <= t < s['t1']:
-                fr = self.bg.copy(); self.draw(s, t, fr)
-                if i > 0 and t < s['t0'] + xf and s.get('motion') not in ('swipe', 'page'):
-                    # The scene going out leaves its words behind, so two sets of text never stack
-                    o = self.bg.copy(); self.draw(self.scenes[i - 1], t, o, text=False)
-                    k = smooth((t - s['t0']) / xf)
-                    if cam:  # zoom through: the old scene rushes past the viewer, the new one settles in
-                        o, fr = zoomed(o, 1 + .12 * k, self.bg), zoomed(fr, .93 + .07 * k, self.bg)
-                    fr = Image.blend(o, fr, k)
-                return fr
-        return self.frame(self.end - .05)
+    def heading(self, fr, s, t, x, y, size, color, family=None, weight=800, center=False, caret=None):
+        """The scene's heading at (x, y), typed out or faded in (head_span)."""
+        head = s.get('head') or ''
+        if not head:
+            return
+        family = family or self.tpl.head_font
+        size = fit_size(head, size, W - 2 * SAFE_X, weight, family=family)
+        a, d, typed = self.head_span(s)
+        if center:
+            x = (W - F(size, weight, family).getlength(head)) / 2
+        if typed:
+            k = int(round(clamp((t - a) / d) * len(head)))
+            if k:
+                put(fr, sprite(head[:k], size, color, weight, family), x, y)
+            if caret and a <= t < a + d + .7 and (t < a + d or (t * 2.2) % 1 < .55):
+                cursor(fr, x + F(size, weight, family).getlength(head[:k]) + (6 if k else 0), y, size, caret)
+            self.rec('head', (head[:k], 1.0 if k else 0.0, head))
+        else:
+            o = clamp((t - a) / d)
+            put(fr, sprite(head, size, color, weight, family), x, y + (1 - ease(o)) * 18, o)
+            self.rec('head', (head if o > 0 else '', o, head))
+
+    def zoom_for(self, s, t, amount=1.22, snap=False):
+        """How far a scene zooms in at t, and on what: a zoom scene's band, the point a tap lands on,
+        or the point the line names. Eases in (or snaps, for fast cuts) and holds. (z, focus)."""
+        if s.get('motion') == 'zoom' and s.get('zoom') and not self.S.is_video(s['screen']):
+            z = s['zoom']
+            a, b = (z[1], z[3]) if len(z) == 4 else (z[0], z[1])
+            target = max(1.3, min(2.1, .75 / max(.12, b - a)))
+            q = smooth((t - s['t0'] - .05) / .6) if not snap else (1.0 if t - s['t0'] > .5 else 0.0)
+            return 1 + (target - 1) * q, (.5, (a + b) / 2)
+        tap = s.get('tap')
+        if tap:
+            ts = tap['t']
+            q = smooth((t - (ts - .45)) / .4) if not snap else (1.0 if t >= ts - .1 else 0.0)
+            return 1 + (amount - 1) * q, tap['at']
+        f = s.get('focus')
+        if f and len(f) == 2:
+            q = smooth((t - s['t0'] - .4) / .6) if not snap else (1.0 if t - s['t0'] > .6 else 0.0)
+            return 1 + (amount - 1) * q, (clamp(f[0]), clamp(f[1]))
+        return 1.0, (.5, .5)
+
+    def tap_fx(self, fr, s, t, placed, color=None):
+        """A finger tapping where the line says: the fingertip comes in and presses on the word, a
+        ripple spreads, and a ring pulses round the spot. Works over screenshots and recordings."""
+        tap = s.get('tap')
+        if not tap or not placed or self.debug.get('no_taps'):
+            return
+        ts = tap['t']
+        if not ts - .45 <= t <= ts + 1.1:
+            return
+        px, py = placed.point(*tap['at'])
+        if not placed.shows(px, py):
+            return
+        r = max(20.0, (placed.screen[2] - placed.screen[0]) * .07)
+        size = int(r * 8)
+        layer = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        c = size / 2
+        accent = tuple(color or self.theme['accent'])
+        # The ring pulses twice round the spot
+        for start in (ts, ts + .45):
+            q = (t - start) / .6
+            if 0 <= q <= 1:
+                rr = r * (1.1 + 2.2 * ease(q))
+                d.ellipse((c - rr, c - rr, c + rr, c + rr), outline=accent + (int(230 * (1 - q)),), width=max(3, int(r * .18)))
+        # The fingertip, where the line describes pressing: in from below and to the right, presses, then lifts away
+        if tap['press'] and t < ts + .5:
+            come = ease((t - (ts - .45)) / .4)
+            lift = clamp((t - (ts + .15)) / .35)
+            ox, oy = (1 - come) * r * 2.4 + lift * r * 1.2, (1 - come) * r * 3.2 + lift * r * 1.6
+            press = .82 if ts - .04 <= t <= ts + .14 else 1.0
+            fr_ = r * .92 * press
+            o = int(205 * min(come, 1 - lift))
+            if o > 0:
+                sh = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+                ImageDraw.Draw(sh).ellipse((c + ox - fr_ + 4, c + oy - fr_ + 8, c + ox + fr_ + 4, c + oy + fr_ + 8), fill=(0, 0, 0, o // 2))
+                layer.alpha_composite(sh.filter(ImageFilter.GaussianBlur(r * .3)))
+                d = ImageDraw.Draw(layer)
+                d.ellipse((c + ox - fr_, c + oy - fr_, c + ox + fr_, c + oy + fr_), fill=(255, 255, 255, o),
+                          outline=(255, 255, 255, min(255, o + 40)), width=2)
+        fr.paste(layer, (int(px - c), int(py - c)), layer)
+        self.rec('tap', (px, py))
+
+    # ----- frames -----
+    def draw(self, s, t, fr, text=True):
+        self.tpl.draw(s, t, fr, text)
+
+    def frame(self, t):
+        i = self.scene_at(t)
+        if i is None:
+            return self.frame(self.end - .05)
+        if self.trace is not None:
+            self._t = {'t': t, 'scene': i}
+        try:
+            return self.tpl.frame(i, t)
+        finally:
+            if self._t is not None:
+                self.trace.append(self._t)
+                self._t = None
 
     def sound_cues(self):
         """(time, sound, level) for this ad's few sound effects: see sfx.py. A body scene's `sfx`
         (from the director: [{sound}] on the scene's move, [{sound, word}] on a word counted from
         0 within the scene's line) replaces its defaults: a whoosh on a swipe or a change of
-        screen, a tap on a word like "tap". The end card always lands on a hit. Nothing clicks
+        screen, a tap where the scene shows one. The end card always lands on a hit. Nothing clicks
         under the voice."""
         cues, prev = [], None
         for s in self.scenes:
             if s['kind'] == 'body':
-                # The middle of the swipe on screen, or of the transition into the scene
-                move = s['t0'] + {'swipe': .5, 'page': .45}.get(s['motion'], .1)
+                move = s['t0'] + s['xf_in'] * .5 + {'swipe': .5, 'page': .45}.get(s['motion'], .1)
                 if 'sfx' in s:
                     for c in s['sfx']:
                         if 'word' not in c:
@@ -751,10 +970,8 @@ class Ad:
                 else:
                     if s['motion'] in ('swipe', 'page') or s['screen'] != prev:
                         cues.append((move, 'whoosh', LEVELS['whoosh']))
-                    for i in range(s['a'], s['b']):
-                        if TAP_WORD.match(self.words[i]['w']):
-                            cues.append((self.words[i]['s'] + .05, 'tap', LEVELS['tap']))
-                            break
+                    if s.get('tap') and s['tap']['press']:
+                        cues.append((s['tap']['t'] + .02, 'tap', LEVELS['tap']))
             if s['kind'] == 'outro':
                 cues.append((s['t0'] + .25, 'hit', LEVELS['hit']))
             prev = s.get('screen') or prev
@@ -775,21 +992,27 @@ class Ad:
             sh.paste(im, (gap + i * (tw + gap), gap))
         return sh
 
-    def encode(self, out, audio=None):
+    def encode(self, out, audio=None, music=None):
+        """The video, with the voice levelled, the effects under it and the music bed (music.bed(),
+        already ducked under the voice) under both, then a limiter for the peaks."""
         n = int(self.end * FPS)
         cmd = [FFMPEG, '-y', '-hide_banner', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
                '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-']
-        fx_wav = None
         from . import sfx
-        if audio and self.fx['sfx'] and sfx.available():
-            fx_wav = sfx.track(self.sound_cues(), self.end, out + '.sfx.wav')
-            # The voice is levelled first; the effects sit under it, then a limiter catches peaks
-            cmd += ['-i', audio, '-i', fx_wav, '-filter_complex',
-                    '[1:a]loudnorm=I=-16:TP=-1.5:LRA=11,apad[v];[2:a]volume=0.35,apad[s];'
-                    '[v][s]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.84:level=disabled[a]',
-                    '-map', '0:v', '-map', '[a]']
-        elif audio:
-            cmd += ['-i', audio, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11,apad']
+        fx_wav = sfx.track(self.sound_cues(), self.end, out + '.sfx.wav') if audio and self.fx['sfx'] and sfx.available() else None
+        if audio:
+            cmd += ['-i', audio]
+            chain, mix = ['[1:a]loudnorm=I=-16:TP=-1.5:LRA=11,apad[v]'], ['[v]']
+            k = 2
+            if fx_wav:
+                cmd += ['-i', fx_wav]; chain.append(f'[{k}:a]volume=0.35,apad[s]'); mix.append('[s]'); k += 1
+            if music:
+                cmd += ['-i', music]; chain.append(f'[{k}:a]apad[m]'); mix.append('[m]'); k += 1
+            if len(mix) > 1:
+                chain.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,alimiter=limit=0.84:level=disabled[a]")
+            else:
+                chain[-1] = '[1:a]loudnorm=I=-16:TP=-1.5:LRA=11,apad[a]'
+            cmd += ['-filter_complex', ';'.join(chain), '-map', '0:v', '-map', '[a]']
         cmd += ['-t', f'{n / FPS:.3f}', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p']
         if audio:
             cmd += ['-c:a', 'aac', '-b:a', '192k', '-ar', '44100']
@@ -811,16 +1034,17 @@ class Ad:
 
 
 # ---------- stills ----------
-def _button(fr, theme, label, cx, y, bw, bh, size):
+def _button(fr, theme, label, cx, y, bw, bh, size, family='inter'):
     btn = Image.new('RGBA', (bw, bh), (0, 0, 0, 0))
     ImageDraw.Draw(btn).rounded_rectangle((0, 0, bw - 1, bh - 1), int(bh * .3), fill=theme['accent'] + (255,))
     put(fr, btn, cx - bw / 2, y)
-    lab = sprite(label, fit_size(label, size, bw - 60), theme['on'], 700)
+    lab = sprite(label, fit_size(label, size, bw - 60, family=family), theme['on'], 700, family)
     put(fr, lab, cx - lab.width / 2, y + (bh - lab.height) / 2)
 
 def still(job, hook, S, size='9x16'):
     """An image ad: the hook, one benefit line, the phone with the real screen, the button."""
     th = job.theme
+    fam = getattr(job, 'font', 'inter')
     width, height = (W, H) if size == '9x16' else (W, 1350)
     fr = Image.new('RGB', (width, height), th['bg'])
     g = Image.new('L', (width, height), 0)
@@ -828,36 +1052,36 @@ def still(job, hook, S, size='9x16'):
     fr.paste(Image.new('RGB', (width, height), th['glow']), (0, 0), g.filter(ImageFilter.GaussianBlur(190)))
     words = hook['say'].split()
     top, fs = (SAFE_T, 92) if size == '9x16' else (78, 84)
-    lines = wrap(words, fs, width - 2 * SAFE_X, display=job.display)
+    lines = wrap(words, fs, width - 2 * SAFE_X, display=job.display, family=fam)
     while len(lines) > 3:
-        fs -= 6; lines = wrap(words, fs, width - 2 * SAFE_X, display=job.display)
+        fs -= 6; lines = wrap(words, fs, width - 2 * SAFE_X, display=job.display, family=fam)
     n_q = hook.get('accent_from', next((n for n, w in enumerate(words) if w[-1] in '.?'), len(words) - 1) + 1) - 1
-    y = top; i = 0; f = F(fs)
+    y = top; i = 0; f = F(fs, 700, fam)
     for line in lines:
         x = SAFE_X
         for w in line:
             word = shown(w, job.display)
-            put(fr, sprite(word, fs, th['accent'] if i > n_q else th['text']), x, y)
+            put(fr, sprite(word, fs, th['accent'] if i > n_q else th['text'], 700, fam), x, y)
             x += f.getlength(word + ' '); i += 1
         y += int(fs * 1.14)
     y += 14
     benefit = job.benefit(hook)
     if benefit:
-        for line in wrap(benefit.split(), 42, width - 2 * SAFE_X, 500)[:2]:
-            put(fr, sprite(' '.join(line), 42, th['accent'], 500), SAFE_X, y)
+        for line in wrap(benefit.split(), 42, width - 2 * SAFE_X, 500, family=fam)[:2]:
+            put(fr, sprite(' '.join(line), 42, th['accent'], 500, fam), SAFE_X, y)
             y += 54
     if job.disclaimer:
-        put(fr, sprite(job.disclaimer, fit_size(job.disclaimer, 30, width - 2 * SAFE_X, 500), th['text'], 500), SAFE_X, y + 4)
+        put(fr, sprite(job.disclaimer, fit_size(job.disclaimer, 30, width - 2 * SAFE_X, 500, family=fam), th['text'], 500, fam), SAFE_X, y + 4)
         y += 40
     key = job.still_screen(hook)
     if size == '9x16':
         draw_phone(fr, S, ('static', key), y + 26, 640)
-        _button(fr, th, job.cta['button'], width / 2, SAFE_B - 112, 800, 112, 46)
+        _button(fr, th, job.cta['button'], width / 2, SAFE_B - 112, 800, 112, 46, fam)
     else:
         # The phone runs off the bottom edge; the button sits over its lower half
         layer = Image.new('RGBA', (W, H), (0, 0, 0, 0))
         draw_phone(layer, S, ('static', key), 0, 560)
         ph = layer.crop((0, 0, W, height - y - 36))
         fr.paste(ph, (0, y + 36), ph)
-        _button(fr, th, job.cta['button'], width / 2, height - 60 - 100, 740, 100, 42)
+        _button(fr, th, job.cta['button'], width / 2, height - 60 - 100, 740, 100, 42, fam)
     return fr

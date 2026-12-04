@@ -277,15 +277,15 @@ watermarked sample, then pay for the clean file. README.md, "Plans and limits", 
 - **Rendering stays on the PC** (decided 2026-11-27). Still open: running the task as a
   low-privilege account instead of SYSTEM, which changes where the service-role key lives.
 - **Prices (2026-12-03): one pack $15; Starter $30 a month for 5 packs; Pro $49 a month for 10.**
-  A pack costs about $0.29 to make (voiceovers about $0.11 at 580 credits a 5-ad pack, measured, at
+  A pack costs about $0.37 to make (the music bed about $0.08, composed for each set since 2026-12-04; voiceovers about $0.11 at 580 credits a 5-ad pack, measured, at
   ElevenLabs Creator or Pro rates; Claude about $0.15 for the render's director and check plus the
   setup calls; storage and transfer about $0.03 for 40 MB). With card fees (2.9% + 30¢):
   | Option | Price | Cost at full use | Margin |
   |---|---|---|---|
-  | One pack | $15 | $0.29 + $0.74 fees = $1.03 | 93% |
-  | Starter | $30 a month | $1.45 + $1.17 fees = $2.62 | 91% |
-  | Pro | $49 a month | $2.90 + $1.72 fees = $4.62 | 91% |
-  Subscribers who use fewer packs cost less. The sample a free account gets costs the same $0.29,
+  | One pack | $15 | $0.37 + $0.74 fees = $1.11 | 93% |
+  | Starter | $30 a month | $1.85 + $1.17 fees = $3.02 | 90% |
+  | Pro | $49 a month | $3.70 + $1.72 fees = $5.42 | 89% |
+  Subscribers who use fewer packs cost less. The sample a free account gets costs the same $0.37,
   covered by about one conversion in 50. Fixed costs to expect: ElevenLabs Creator ($22) once
   Starter's 40,000 credits (about 65 five-ad packs a month, samples included) run short, and
   Supabase Pro ($25) once storage passes the free 1 GB (about 25 samples, which keep a clean and a

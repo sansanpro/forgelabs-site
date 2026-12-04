@@ -7,13 +7,17 @@
 With ANTHROPIC_API_KEY set, direct() lets Claude choose the moves, zooms, headings and sounds
 the customer left on auto, and make_pack() has Claude check frames of every ad before encoding,
 fixing zooms and headings and retaking voiceovers that miss words (quality-check.txt).
+
+Every video gets a music bed (music.py): one track composed for the set in a mood that suits the
+app, ducked under the voice. If it can't be composed the videos go out without music, and the
+manifest says so.
 """
 import json
 import os
 import re
 import zipfile
 
-from . import agents, render, voice
+from . import agents, music, render, styles, voice
 from .render import Ad, Screens
 
 
@@ -110,6 +114,19 @@ def voice_for(job, hook, workdir, log=print):
         return voice.load_prerecorded(hook['voice']['audio'], hook['voice']['words'])
     base = os.path.join(workdir, 'vo', slug(hook['id']))
     return voice.make(job.script(hook), job.voice, base, job.spoken_name, job.name, tries=job.voice.get('tries', 1), log=log)
+
+
+def music_for(job, timings, workdir, log=print):
+    """The set's music track and what to say about it: (path or None, {mood, ok, reason?})."""
+    if job.music is False or not job.outputs['video']:
+        return None, None
+    mood = job.music.get('mood') or styles.style(job.category)[2]
+    longest = max((w[-1]['e'] for w in timings if w), default=20) + 2.5
+    try:
+        return music.make(mood, longest, os.path.join(workdir, 'music.mp3'), log=log), {'mood': mood, 'ok': True}
+    except Exception as e:
+        log(f'the music failed ({type(e).__name__}: {str(e)[:120]}); the videos go out without it')
+        return None, {'mood': mood, 'ok': False, 'reason': type(e).__name__}
 
 
 def direct(job, log=print):
@@ -229,6 +246,7 @@ def make_pack(job, out, hooks=None, log=print, workdir=None, ai=True):
             voices[h['id']] = voice_for(job, h, workdir, log)
         job, voices, quality = check_quality(job, voices, S, workdir, log) if ai else (job, voices, None)
         done = [h for h in job.hooks if h['id'] in voices]
+        track, sound = music_for(job, [voices[h['id']][1] for h in done], workdir, log)
         for i, h in enumerate(done, 1):
             log(f'Rendering video {i} of {len(done)}')
             mp3, words, check = voices[h['id']]
@@ -237,7 +255,13 @@ def make_pack(job, out, hooks=None, log=print, workdir=None, ai=True):
             files = {'stills': {}}
             if job.outputs['video']:
                 files['video'] = f'{name}.mp4'
-                files['duration'] = ad.encode(os.path.join(out, 'videos', files['video']), mp3)
+                dest = os.path.join(out, 'videos', files['video'])
+                bed = music.bed(track, words, ad.end, dest + '.music.wav') if track and mp3 else None
+                try:
+                    files['duration'] = ad.encode(dest, mp3, music=bed)
+                finally:
+                    if bed and os.path.exists(bed):
+                        os.remove(bed)
                 log(f'video {h["id"]}: {files["duration"]}s')
             for size in job.outputs['stills']:
                 fn = f'{name}-{size}.png'
@@ -262,6 +286,8 @@ def make_pack(job, out, hooks=None, log=print, workdir=None, ai=True):
                          'name_check': it['name_check']} for it in items]}
     if quality:
         manifest['quality'] = quality
+    if sound:
+        manifest['music'] = sound
     with open(os.path.join(out, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=2)
     zname = f'{slug(job.name)}-ad-pack.zip'
