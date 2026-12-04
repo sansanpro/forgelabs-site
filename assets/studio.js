@@ -71,7 +71,7 @@
     not_signed_in: "Sign in again.",
     no_packs_left: "You've made your sample pack. Subscribe to make packs without the watermark.",
     plan_packs_used: "You've made this month's packs. Write to us through the contact page if you need more.",
-    not_subscribed: "The clean files come with a subscription.",
+    not_subscribed: "The clean files come with a bought pack or a subscription.",
     try_limit: "That's a few tries today. Create an account to keep going, and your hooks come with you.",
     preview_limit: "That's 40 previews today. Previews reset tomorrow.",
     already_queued: "That pack is already queued.",
