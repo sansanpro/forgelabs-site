@@ -9,7 +9,11 @@ A job is JSON (see engine/README.md for the full format):
     body     [{say, head, screen, motion: rise | page | zoom | play | swipe, tap, focus, clip, ...}]
     cta      {say, button, lines, headline}
     voice    {id, model, seed, speed, stability, similarity, style}
-    template, music, disclaimer, display, outputs, effects, hook_reveal: all | spoken
+    template, music, selfie, compare, disclaimer, display, outputs, effects, hook_reveal: all | spoken
+
+Left out (or "auto"), the template, the font, the colours and the voice suit the app: its
+category picks the font, the music and the kind of voice (styles.py), its name varies the voice
+between apps, and its icon and screenshots give the colours (theme.palette).
 
 Paths are relative to the job file. Every hook in a job shares the body and the CTA, so a
 test compares only the hooks.
@@ -17,6 +21,8 @@ test compares only the hooks.
 import json
 import os
 import re
+
+from PIL import Image
 
 from . import styles, theme as themes
 from .render import FONT_FILES
@@ -40,18 +46,21 @@ class Job:
         self.name = clean(brand.get('name')) or 'Your app'
         self.spoken_name = clean(brand.get('spoken_name')) or self.name
         self.icon = brand.get('icon')
-        self.theme = themes.build(brand.get('theme'))
-        # A font from assets/fonts for headings, and one for captions and the rest
-        self.font = brand.get('font') if brand.get('font') in FONT_FILES else 'inter'
-        self.body_font = 'dmsans' if self.font == 'fraunces' else self.font
+        b = data.get('brief') or {}
+        self.category = styles.category(b.get('store_category'), b.get('category'), b.get('one_liner'), self.name)
+        look = styles.style(self.category)
+        # A font from assets/fonts for headings, and one for captions and the rest: the brand's, or the category's
+        if brand.get('font') in FONT_FILES:
+            self.font = brand['font']
+            self.body_font = 'dmsans' if self.font == 'fraunces' else self.font
+        else:
+            self.font, self.body_font = look[0], look[1]
         self.display = dict(data.get('display') or {})
         # The voice says spoken_name (the Studio writes it into the call to action), but captions
         # write the name. Only a one-word spoken name, since captions are written word by word.
         if self.spoken_name != self.name and ' ' not in self.spoken_name:
             self.display.setdefault(self.spoken_name, self.name)
         self.disclaimer = clean(data.get('disclaimer')) or None
-        b = data.get('brief') or {}
-        self.category = styles.category(b.get('store_category'), b.get('category'), b.get('one_liner'), self.name)
 
         self.screens = {}
         for key, spec in (data.get('screens') or {}).items():
@@ -60,6 +69,7 @@ class Job:
             spec.setdefault('kind', 'video' if spec['path'].lower().endswith(('.mp4', '.mov', '.m4v', '.webm')) else 'image')
             spec.setdefault('status_bar', True)
             self.screens[key] = spec
+        self.theme = themes.from_images(brand.get('theme'), self._brand_images())
 
         self.hooks = []
         for h in data.get('hooks') or []:
@@ -115,14 +125,28 @@ class Job:
                     raise JobError('a card opening needs two deck screens and two cards')
             else:
                 op['screens'] = self.opening_screens(op.get('screens') or [])
+        else:
+            op['screens'] = self.opening_screens(op.get('screens') or [])
         self.opening = op
-        self.template = data.get('template') or 'showcase'
+        # The customer's own short selfie clip, the opener of a UGC-style ad
+        self.selfie = os.path.join(base, data['selfie']) if data.get('selfie') else None
+        t = data.get('template') or 'auto'
+        if t == 'auto' or t not in styles.TEMPLATES + ['original']:
+            t = styles.template_for(self.category, [h.get('angle') for h in self.hooks], bool(self.selfie))
+        self.template = t
+        if t != 'ugc':
+            self.selfie = None
+        self.compare = dict(data.get('compare') or {})  # {"before": the old way}, for the compare template
         # The music bed under the voice (music.py): a mood, or False for none
         m = data.get('music', True)
         self.music = False if m is False or (isinstance(m, dict) and m.get('mood') == 'none') else (m if isinstance(m, dict) else {})
 
         v = dict(data.get('voice') or {})
-        v.setdefault('id', 'JBFqnCBsd6RMkjVDRZzb')
+        if not v.get('id') or v.get('id') == 'auto':
+            v['id'] = styles.voice_for(self.category, self.name)
+        delivery = styles.DELIVERY.get(v.get('delivery'))
+        for k, val in (delivery or {}).items():
+            v.setdefault(k, val)
         v.setdefault('model', 'eleven_v4')
         v.setdefault('seed', 41)
         v.setdefault('speed', data.get('speed') or (1.15 if op['style'] != 'rise' else 1.0))
@@ -155,6 +179,18 @@ class Job:
         for s in self.body:
             if not s.get('screen'):
                 raise JobError('every body scene needs a screen')
+
+    def _brand_images(self):
+        """The icon (counted three times) and up to six screenshots, for the brand colours."""
+        out = []
+        for key, spec in self.screens.items():
+            if spec['kind'] in ('icon', 'image') and (spec['kind'] == 'icon' or len(out) < 7):
+                try:
+                    with Image.open(spec['path']) as im:
+                        out.append((im.convert('RGB'), 3 if spec['kind'] == 'icon' or key == self.icon else 1))
+                except OSError:
+                    pass
+        return out
 
     def opening_screens(self, picked):
         """The screens the opening swipes through: up to two the body doesn't show later, then the

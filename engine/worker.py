@@ -1,4 +1,4 @@
-"""Renders the App Ad Studio's queued previews and packs.
+"""Renders the App Ad Studio's queued previews and sets of ads ("packs" in the database).
 
 Polls the ForgeLabs Supabase project for a job (studio_claim_job), downloads the customer's
 uploads, runs the engine, uploads the results to studio-renders/{owner}/{batch}/{job}/ and
@@ -42,7 +42,7 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from forge_engine import agents, job as jobs, pack, render, watermark  # noqa: E402
+from forge_engine import agents, job as jobs, music, pack, render, styles, watermark  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = 40_000_000  # a phone screenshot is under 4 million
 
@@ -51,6 +51,8 @@ VOICES = {  # the voices the app offers (assets/studio.js)
     'TX3LPaxmHKxFdv7VOQHJ', 'cgSgspJ2msm6clMCkdW9', 'IKne3meq5aSn9XLyUdCD', 'SAz9YHcvj6GT2YYXdXww',
 }
 MOTIONS = {'rise', 'page', 'zoom', 'play'}
+ANGLES = {'pain', 'result', 'watch', 'comparison', 'proof'}
+WATCH_ME = re.compile(r"^\W*watch\s+me\b", re.I)  # a hook that promises a person on camera
 HEX = re.compile(r'^#[0-9a-fA-F]{6}$')
 MAX_UPLOAD = 60 * 1024 * 1024
 SITE = 'https://forgelaboratory.net'
@@ -128,11 +130,14 @@ def build_job(spec, owner, workdir, sb, job_kind='preview'):
     for k in ('accent', 'bg'):
         if HEX.match(str(theme.get(k) or '')):
             t[k] = theme[k]
+    t['picked'] = theme.get('picked') is True  # otherwise the colours come from the icon and screenshots
     data = {
         'brand': {'name': text(brand.get('name'), 60) or 'Your app',
                   'spoken_name': text(brand.get('spoken_name'), 80) or None, 'theme': t},
         'screens': {}, 'hooks': [], 'body': [],
     }
+    if brand.get('font') in render.FONT_FILES:
+        data['brand']['font'] = brand['font']
     screens = spec.get('screens') or {}
     if len(screens) > 30:
         raise ValueError('Use 30 screens or fewer.')
@@ -167,7 +172,7 @@ def build_job(spec, owner, workdir, sb, job_kind='preview'):
     if not 1 <= len(hooks) <= 5:
         raise ValueError('Pick between one and five hooks.')
     if job_kind == 'pack' and len(hooks) < 3:
-        raise ValueError('Pick at least three hooks. Each video opens with its own, so the pack compares them.')
+        raise ValueError('Pick at least three hooks. Each video opens with its own, so the set compares them.')
     if len({same_hook(text(h.get('say'), 160)) for h in hooks}) < len(hooks):
         raise ValueError('Two of the hooks are the same. Each video needs a different one.')
     seen = set()
@@ -184,6 +189,8 @@ def build_job(spec, owner, workdir, sb, job_kind='preview'):
             item['screen'] = screen(h.get('screen'))
         if isinstance(h.get('accent_from'), int) and 1 <= h['accent_from'] <= 30:
             item['accent_from'] = h['accent_from']
+        if h.get('angle') in ANGLES:
+            item['angle'] = h['angle']
         data['hooks'].append(item)
 
     body = spec.get('body') or []
@@ -216,15 +223,36 @@ def build_job(spec, owner, workdir, sb, job_kind='preview'):
     if not data['cta']['headline']:
         del data['cta']['headline']
     v = spec.get('voice') or {}
-    data['voice'] = {'id': v.get('id') if v.get('id') in VOICES else 'JBFqnCBsd6RMkjVDRZzb'}
+    data['voice'] = {'id': v.get('id') if v.get('id') in VOICES else 'auto'}  # auto: one that suits the app
+    if v.get('delivery') in styles.DELIVERY:
+        data['voice']['delivery'] = v['delivery']
     if isinstance(v.get('speed'), (int, float)):
         data['voice']['speed'] = max(.85, min(1.2, float(v['speed'])))
+    data['template'] = spec.get('template') if spec.get('template') in styles.TEMPLATES else 'auto'
+    m = spec.get('music')
+    data['music'] = False if m == 'none' else {'mood': m} if m in music.MOODS else {}
+    before = text((spec.get('compare') or {}).get('before'), 60)
+    if before:
+        data['compare'] = {'before': before}
+    selfie = str(spec.get('selfie') or '')
+    if selfie:
+        if not selfie.startswith(f'{owner}/') or '..' in selfie or '//' in selfie:
+            raise ValueError('The selfie clip belongs to another account.')
+        if os.path.splitext(selfie)[1].lower() not in ('.mp4', '.mov'):
+            raise ValueError('The selfie clip must be an MP4 or MOV.')
+        local = os.path.join('up', 'selfie' + os.path.splitext(selfie)[1].lower())
+        sb.download('studio-uploads', selfie, os.path.join(workdir, local))
+        render.check_recording(os.path.join(workdir, local), longest=10)
+        data['selfie'] = local
+    if any(WATCH_ME.match(h['say']) for h in data['hooks']) and not (data.get('selfie') and data['template'] in ('ugc', 'auto')):
+        raise ValueError('A hook that starts "Watch me" needs real footage of you: add a selfie clip and use the UGC style, '
+                         'or change the hook.')
     if text(spec.get('disclaimer'), 120):
         data['disclaimer'] = text(spec.get('disclaimer'), 120)
     on = spec.get('effects') is not False  # typing text and camera moves
     data['effects'] = {'type': on, 'camera': on, 'sfx': spec.get('sfx') is True}
-    b = spec.get('brief') or {}  # what the director and the quality check judge claims against
-    data['brief'] = {k: text(b.get(k), n) for k, n in (('one_liner', 300), ('comparison', 200), ('category', 80))}
+    b = spec.get('brief') or {}  # what the director and the quality check judge claims against, and the app's category
+    data['brief'] = {k: text(b.get(k), n) for k, n in (('one_liner', 300), ('comparison', 200), ('category', 80), ('store_category', 60))}
     with open(os.path.join(workdir, 'job.json'), 'w') as f:
         json.dump(data, f, indent=2)
     return jobs.Job(data, workdir)
@@ -272,7 +300,7 @@ def run(sb, job_row, name):
     jid, owner, kind = job_row['id'], job_row['owner'], job_row['kind']
     batch = sb.get('studio_batches', f'id=eq.{job_row["batch_id"]}&select=id,spec,owner')[0]
     if batch['owner'] != owner:
-        raise ValueError('That pack belongs to another account.')
+        raise ValueError('That set belongs to another account.')
     workdir = tempfile.mkdtemp(prefix=f'studio-{jid[:8]}-')
     last = [0.0, 'Working']
     stop = threading.Event()
@@ -363,18 +391,18 @@ def tell_customer(sb, row, ok, error=None):
     link = f'{SITE}/app/#/app/{b["project_id"]}/make'
     if ok and row.get('watermark'):
         send_mail(email, f'Your sample ads for {app} are ready',
-                  f'Your sample pack for {app} is ready to watch:\n{link}\n\n'
-                  'Its videos and images are watermarked. Share them with your team and check every\n'
-                  'claim, then subscribe in the Studio to download the clean files.\n\nForgeLabs App Ad Studio\n')
+                  f'Your sample ads for {app} are ready to watch:\n{link}\n\n'
+                  'Their videos and images are watermarked. Share them with your team and check every\n'
+                  'claim, then buy the set or subscribe in the Studio to download the clean files.\n\nForgeLabs App Ad Studio\n')
     elif ok:
         send_mail(email, f'Your ads for {app} are ready',
-                  f'Your test pack for {app} is ready to download:\n{link}\n\n'
+                  f'Your ads for {app} are ready to download:\n{link}\n\n'
                   'Watch every video once with sound on and once with it off, and check every claim is\n'
                   'true today, before you run them.\n\nForgeLabs App Ad Studio\n')
     else:
-        send_mail(email, f"Your ad pack for {app} didn't finish",
-                  f"Your test pack for {app} didn't finish: {error}\n\n"
-                  f"It didn't use up your pack. Open the Studio to try again:\n{link}\n\n"
+        send_mail(email, f"Your ads for {app} didn't finish",
+                  f"Your ads for {app} didn't finish: {error}\n\n"
+                  f"Nothing was used up. Open the Studio to try again:\n{link}\n\n"
                   f'If it keeps happening, write to us: {CONTACT}\n\nForgeLabs App Ad Studio\n')
 
 
@@ -438,7 +466,7 @@ def main():
                     if row['kind'] == 'pack' and q.get('ran') is False:
                         alert(f'a pack went out without its quality check ({row["id"][:8]})',
                               f'job {row["id"]} for {row["owner"]}: {q.get("reason")}.\n'
-                              'The customer sees a warning on the pack and in quality-check.txt.')
+                              'The customer sees a warning on the ads and in quality-check.txt.')
                 else:
                     print('  another worker had taken this job over; this result was not used', flush=True)
             except Exception as e2:

@@ -14,10 +14,10 @@ from .render import F, FFMPEG, H, W
 
 WORD = 'SAMPLE'
 FOOT = 'Sample from forgelaboratory.net. Get the clean file there.'
-NOTE = """This is a sample pack: its videos and images are watermarked.
+NOTE = """These are sample ads: their videos and images are watermarked.
 
-Watch them, share them with your team and check every claim, but don't run them as ads.
-Get the clean files of this pack in the Studio, with one pack or a subscription:
+Watch them, share them with your team and check every claim, but don't run them.
+Get the clean files in the Studio: buy this set, or subscribe:
 https://forgelaboratory.net/app/
 """
 
@@ -83,7 +83,8 @@ def sample(out, dest, manifest, log=print):
         os.remove(png)
     with open(os.path.join(dest, 'SAMPLE.txt'), 'w') as fh:
         fh.write(NOTE)
-    m = dict(manifest, sample=True, zip=clean_zip.replace('-ad-pack.zip', '-sample.zip') if clean_zip else 'sample.zip')
+    m = dict(manifest, sample=True, zip=(clean_zip.replace('-ad-pack.zip', '-sample.zip').replace('-ads.zip', '-sample.zip')
+                                        if clean_zip else 'sample.zip'))
     with open(os.path.join(dest, 'manifest.json'), 'w') as fh:
         json.dump(m, fh, indent=2)
     with zipfile.ZipFile(os.path.join(dest, m['zip']), 'w', zipfile.ZIP_DEFLATED) as z:

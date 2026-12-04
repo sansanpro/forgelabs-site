@@ -23,7 +23,7 @@ DELIVERY = {
     'conversational': {'stability': .32, 'similarity': .8, 'style': .35, 'speed': 1.04},
 }
 
-TEMPLATES = ['showcase']
+TEMPLATES = ['demo', 'problem', 'compare', 'features', 'showcase', 'ugc']  # templates.TEMPLATES, in the Studio's order
 
 STYLE = {  # font for headings, font for the rest, music mood, voice mood, templates that suit it, best first
     'fitness': ('outfit', 'outfit', 'upbeat', 'upbeat', ['demo', 'problem']),

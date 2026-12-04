@@ -105,7 +105,9 @@ Deploy `studio-billing` and `stripe-webhook` like the other functions; `stripe-w
 
 ## Plans and limits
 
-Free preview, watermarked sample, then pay for the clean files:
+Free preview, watermarked sample, then pay for the clean files.
+
+Customers never see the word "pack": what they make and buy is a **set** of ads ("One set, $15", "5 sets a month"), or simply their ads. The code and the database keep `pack` (the job kind, `paid_packs`, `plan_packs`, the `studio_pack_15` price).
 
 - **Preview, without an account:** the Studio's try page (`/app/` when signed out) reads a store link, writes five hooks and checks them, and draws the ad's first second over the app's first store screenshot. Nothing is rendered or downloadable. Each visitor gets 10 store imports and 15 AI calls a day, and all visitors together 500 AI calls a day (`site_try_allow()`); a visitor is a daily-salted hash of their IP address and browser, as for visit counts. The try stays in the browser for a week, and becomes the visitor's first app when they create an account.
 - **Sample, with an account:** every account gets one sample pack (`studio_accounts.free_packs`). Its videos and images are watermarked ("SAMPLE", `engine/forge_engine/watermark.py`) and its clean files go to the `studio-clean` bucket, which accounts can't read. To give someone another sample, raise `free_packs`.

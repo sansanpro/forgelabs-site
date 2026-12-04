@@ -56,7 +56,12 @@ Rules for every hook:
 4. Another brand's name may appear only as a comparison ("It's like X, but for Y").
 5. One idea per hook, short enough to say in about three seconds (usually 12 words or fewer).
 6. No superlatives you can't prove (best, #1, guaranteed), no "you won't believe".
-7. Write in plain, natural spoken English. No hashtags, emoji or quotation marks around the line.`;
+7. Write in plain, natural spoken English. No hashtags, emoji or quotation marks around the line.
+8. The ad shows the app's real screens, never a person, unless the brief says the customer filmed
+   themselves. So never write "Watch me…", "I tried…" or anything that promises someone on camera;
+   "Watch this…" about the app is fine.
+9. Store reviews are real users' words: use them to learn which features people value and how they
+   describe them. Never quote a review, name a reviewer, or present a reviewer's result as a fact.`;
 
 const HOOK_CATEGORIES = `Categories:
 - comparison: explains the app by something familiar. "It's [known thing], but for [this app's thing]."
@@ -193,6 +198,9 @@ function describe(brief: Brief): string {
   const rating = Number(brief.store_rating), count = Math.floor(Number(brief.store_ratings));
   if (rating > 0 && count > 0) lines.push(`Store rating: ${rating.toFixed(1)} out of 5, from ${count.toLocaleString("en-US")} ratings`);
   if (cut(brief.store_text, 1500)) lines.push(`The store listing (the developer's own words): ${cut(brief.store_text, 1500)}`);
+  const reviews = (Array.isArray(brief.store_reviews) ? brief.store_reviews : []).map((r) => cut(r, 300)).filter(Boolean).slice(0, 8);
+  if (reviews.length) lines.push(`What users say in top store reviews (their words, not claims to repeat):\n${reviews.map((r) => `- ${r}`).join("\n")}`);
+  lines.push(brief.has_selfie ? "The customer filmed a short selfie clip that opens the ad." : "The ad shows only the app's screens: no person appears.");
   return lines.join("\n");
 }
 
@@ -400,7 +408,8 @@ powerful), a heading of at most 28 characters for the top of the screen, the id 
 it, and a motion: "rise" (the phone slides up), "page" (swipes across from the previous scene's screen),
 "zoom" (enlarges part of the screen so small text is readable) or "play" (only for screen recordings).
 Say what the app does, never how to use it: an ad isn't a tutorial, so no "Tap", "Swipe" or "Click".
-End on the most satisfying moment. Also give a benefit line (at most 60 characters) and an end-card
+Write the lines from the store listing and the reviews, not only from what the screenshots say: lead
+with the features reviewers mention most, in the plain words they use. End on the most satisfying moment. Also give a benefit line (at most 60 characters) and an end-card
 line (at most 40 characters) that says what the app does. Match each line to the screen that shows it.`;
       const list = `Screens you can use (id: label, kind):\n${screens.map((s) => `${s.id}: ${s.label || "unlabelled"} (${s.kind})`).join("\n")}`;
       const shots = await screenshots(auth, body.screens);

@@ -246,6 +246,15 @@ h3.cat:first-child{margin-top:0}
 .look{margin-top:14px; gap:16px}
 .look input[type=color]{width:38px; height:30px; padding:2px; border-radius:6px}
 .seg{display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden}
+/* The Style panel: one card per template, then the font and music */
+.tpls{display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:8px; margin:6px 0 10px}
+.tpl{display:flex; flex-direction:column; gap:3px; text-align:left; padding:10px 12px; border:1px solid var(--line); border-radius:10px;
+  background:var(--card-2); color:var(--body); font:inherit; cursor:pointer}
+.tpl b{color:var(--ink)}
+.tpl.on{border-color:var(--ember-line); background:var(--ember-wash)}
+.tpl:focus-visible{outline:2px solid var(--ember-tx); outline-offset:2px}
+.more-voices{margin:8px 0}
+.more-voices summary{cursor:pointer; color:var(--ember-tx); margin-bottom:6px}
 .seg label{margin:0; font-weight:500; font-size:13.5px; cursor:pointer}
 .seg input{position:absolute; opacity:0; width:1px; height:1px}
 .seg span{display:block; padding:6px 14px; color:var(--body)}

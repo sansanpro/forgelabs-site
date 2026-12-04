@@ -24,14 +24,14 @@ const EVENTS = ['checkout.session.completed', 'checkout.session.async_payment_su
   'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted'];
 const APP = 'forgelabs-studio';
 const PRODUCTS = {
-  pack: { name: 'ForgeLabs App Ad Studio pack', description: 'One pack of three to five video ads for your app, without the watermark.' },
-  starter: { name: 'ForgeLabs App Ad Studio Starter', description: '5 packs of video ads for your app every month, without the watermark.' },
-  pro: { name: 'ForgeLabs App Ad Studio Pro', description: '10 packs of video ads for your app every month, without the watermark.' },
+  pack: { name: 'ForgeLabs App Ad Studio set', description: 'One set of three to five video ads for your app, without the watermark.' },
+  starter: { name: 'ForgeLabs App Ad Studio Starter', description: '5 sets of video ads for your app every month, without the watermark.' },
+  pro: { name: 'ForgeLabs App Ad Studio Pro', description: '10 sets of video ads for your app every month, without the watermark.' },
 };
 const PRICES = [
-  { lookup: 'studio_pack_15', product: 'pack', amount: 1500, packs: 1, nickname: 'One pack, $15' },
-  { lookup: 'studio_monthly_30', product: 'starter', amount: 3000, packs: 5, interval: 'month', nickname: 'Starter, 5 packs, $30 a month' },
-  { lookup: 'studio_monthly_49', product: 'pro', amount: 4900, packs: 10, interval: 'month', nickname: 'Pro, 10 packs, $49 a month' },
+  { lookup: 'studio_pack_15', product: 'pack', amount: 1500, packs: 1, nickname: 'One set, $15' },
+  { lookup: 'studio_monthly_30', product: 'starter', amount: 3000, packs: 5, interval: 'month', nickname: 'Starter, 5 sets, $30 a month' },
+  { lookup: 'studio_monthly_49', product: 'pro', amount: 4900, packs: 10, interval: 'month', nickname: 'Pro, 10 sets, $49 a month' },
 ];
 const key = (process.env.STRIPE_SECRET_KEY || process.env.STRIPE_API_KEY || '').replace(/^["']|["']$/g, '');
 const token = process.env.SUPABASE_ACCESS_TOKEN;

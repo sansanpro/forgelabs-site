@@ -1,0 +1,28 @@
+{
+  "brand": {"name": "Ledgerling", "icon": "icon", "theme": {"style": "dark", "picked": false}},
+  "screens": {
+    "home": {"path": "fixture-finance/home.png"},
+    "activity": {"path": "fixture-finance/activity.png"},
+    "budgets": {"path": "fixture-finance/budgets.png"},
+    "goal": {"path": "fixture-finance/goal.png"},
+    "walkthrough": {"path": "fixture-finance/walkthrough.mp4"},
+    "icon": {"path": "fixture-finance/icon.png", "kind": "icon"}
+  },
+  "hooks": [
+    {"id": "h1-pain", "say": "Payday comes, and by the twentieth it's gone again.", "angle": "pain", "benefit": "See what's left to spend, every day."},
+    {"id": "h2-result", "say": "Know exactly what you can spend today, without a spreadsheet.", "angle": "result", "benefit": "A budget that updates itself."}
+  ],
+  "opening": {"style": "phone", "motion": "page", "screens": ["home", "activity"]},
+  "body": [
+    {"say": "Ledgerling shows what's left to spend this month.", "head": "What's left to spend", "screen": "home", "motion": "rise",
+     "tap": {"word": 2, "at": [0.42, 0.22], "press": false}},
+    {"say": "Every purchase lands in the right category.", "head": "Sorted for you", "screen": "walkthrough", "motion": "play", "clip": [0.5, 3.8]},
+    {"say": "Budgets turn red the moment you go over.", "head": "Know when you're over", "screen": "budgets", "motion": "zoom", "zoom": [0.25, 0.45],
+     "tap": {"word": 2, "at": [0.5, 0.36], "press": false}},
+    {"say": "Then tap to put the rest toward a goal.", "head": "Save toward a goal", "screen": "walkthrough", "motion": "play", "clip": [4.0, 7.8],
+     "tap": {"word": 1, "at": [0.5, 0.66], "press": true}}
+  ],
+  "cta": {"say": "Download Ledgerling on the App Store.", "button": "Download on the App Store", "lines": ["A budget that keeps up with you."]},
+  "compare": {"before": "A spreadsheet you stopped updating in March"},
+  "brief": {"one_liner": "A budgeting app that shows what's left to spend and sorts every purchase.", "category": "finance", "store_category": "Finance"}
+}

@@ -22,6 +22,28 @@ The director also finds the spot on each screenshot that its line names, and the
 
 **Music.** Every video gets a music bed. One instrumental is composed for each set with ElevenLabs Music (`forge_engine/music.py`), in a mood that suits the app's category: upbeat for habits and fitness, calm for finance and productivity. It sits at -24 dBFS between phrases and drops 14 dB under the voice, following the word timings. It costs about $0.08 a set. Every ad in a set shares the track, so a hook test still compares only the hooks. If the music can't be composed, the videos go out without it and the manifest's `music` says so.
 
+## Templates
+
+A set's template decides how its ads look and move (`forge_engine/templates.py`). Every ad in a set shares it, so a hook test still compares only the hooks. Different apps, and different sets for one app, don't look alike.
+
+| `template` | What it looks like |
+|---|---|
+| `demo` | A fast-cut demo: the hook flashes through the app's screens, hard cuts on every line, punch-ins that snap to what each line names, words that pop in as they're said, a brand-colour end card |
+| `problem` | Problem, then the fix: the hook alone on a plain background, a circle of the brand colour wiping in with the app, a tick by each heading, captions on a band |
+| `compare` | Before and after: under the hook, the old way (`compare.before`, written by the director if left out) struck out beside the app; then the app's side takes over the frame |
+| `features` | Top features, numbered: a big number and title for each beat, dots for progress, phones sliding in one after another, a numbered recap on the end card |
+| `showcase` | The original look, fixed: a hand (or the drawn phone) swiping under the hook, headings typed at the top, captions on a pill |
+| `ugc` | Creator style: a hand holding the phone over the recording, moving slightly as hands do, outlined captions, hard cuts, and the customer's selfie clip (`selfie`) as the opener |
+| `auto` | The default: the app's category picks (`styles.py`), swayed by the hooks' angles (a pain hook leans to `problem`, a comparison to `compare`); a selfie clip means `ugc` |
+
+Left on auto, the rest suits the app too:
+- **Colours** come from the app icon and screenshots (`theme.palette`), unless the customer picked one (`theme.picked`).
+- **The font** suits the category: Outfit for habits and fitness, Manrope for finance, DM Sans for productivity, Nunito for education, Fraunces with DM Sans for lifestyle, food and travel. `brand.font` overrides it.
+- **The voice** suits the category's mood (upbeat or calm), and varies with the app's name, so different apps don't share one voice. `voice.delivery` is `polished` or `conversational` (looser and more like someone talking).
+- **The music** suits the category: upbeat, calm, warm, playful or energetic.
+
+`tests/make_fixture_finance.py` draws a second made-up app, a budgeting app in finance (`tests/fixture-finance.job.json`), to try the templates on a different kind of app from Habitly.
+
 ## Layout rules
 
 Every template keeps these rules. `tests/test_render_checks.py` renders the Habitly fixture in every template and both phone styles, and checks them frame by frame. It compares pixels, drawing each frame again without its captions or without the phone's frame:
@@ -52,6 +74,7 @@ Every template keeps these rules. `tests/test_render_checks.py` renders the Habi
 | `tools/make_sfx.py` | Makes candidate sound effects with ElevenLabs, and installs the picked ones into `assets/sfx/` |
 | `tests/test_golden.py` | Re-renders StockMatcherAI's x2 and compares it with frames from the shipped video |
 | `tests/make_fixture.py`, `tests/fixture.job.json` | A made-up habit tracker with screenshots, a recording and an icon |
+| `tests/make_fixture_finance.py`, `tests/fixture-finance.job.json` | A made-up budgeting app, for a second category |
 | `tests/test_worker.py` | The worker's checks, without Supabase, including that a pack has three to five different hooks, and where a sample's files and a subscriber's go |
 | `tests/test_agents.py` | The director and the quality check, with a stand-in for Claude |
 | `tests/test_voice.py` | ElevenLabs calls: a 429 or a dropped connection is waited out and tried again |
@@ -139,10 +162,14 @@ The swipe (`motion`) is one of:
 | `swipe` | A card cutout flies off: `card`, `dir` |
 
 ### Other fields
-- **`template`**: how the ad looks (`templates.py`). `showcase` is the default. `original` is the StockMatcherAI look, kept only for the golden test.
+- **`template`**: how the ad looks (see Templates above). `auto` (the default) suits the app. `original` is the StockMatcherAI look, kept only for the golden test.
+- **`selfie`**: the customer's own clip of 10 seconds or less, the opener of a `ugc` ad. Its sound isn't used.
+- **`compare`**: `{"before": "..."}`, the old way the `compare` template strikes out.
+- **hooks' `angle`**: `pain`, `result`, `watch`, `comparison` or `proof`, which sways the auto template.
 - **`music`**: `{"mood": "upbeat"}` (or `calm`, `warm`, `playful`, `energetic`). Without a mood, the music suits the app's category. `false` means no music.
-- **`brand.font`**: a font from `assets/fonts/` for headings (`inter`, `manrope`, `dmsans`, `sora`, `outfit`, `nunito`, `fraunces`, `spacegrotesk`, `jakarta`, `bricolage`).
-- **`voice`**: an ElevenLabs voice. `id`, `model` (default `eleven_v4`), `seed`, `speed`, `stability`, `similarity` and `style`.
+- **`brand.font`**: a font from `assets/fonts/` for headings (`inter`, `manrope`, `dmsans`, `sora`, `outfit`, `nunito`, `fraunces`, `spacegrotesk`, `jakarta`, `bricolage`). Left out, it suits the category.
+- **`brand.theme.picked`**: `false` (or no accent) takes the colours from the icon and screenshots.
+- **`voice`**: an ElevenLabs voice. `id` (`auto` picks one that suits the app), `delivery`, `model` (default `eleven_v4`), `seed`, `speed`, `stability`, `similarity` and `style`.
 - **`brief`**: `{one_liner, comparison, category}`, what the director and the quality check judge claims against.
 - **`display`**: extra spoken-to-written spellings for captions, such as `{"P.E.": "P/E"}`. Dotted letters like "A.I." are always shown as "AI".
 - **`hook_reveal`**: `all` (the default) puts the whole hook on screen from the first frame, for viewers who decide with the sound off. `spoken` brings each word in as it's said, the original look the golden test uses.

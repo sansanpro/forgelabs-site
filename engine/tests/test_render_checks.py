@@ -7,7 +7,7 @@ every template and both phone styles. No voice and no credits: the timings are e
 3. The app is never shown without its phone frame, and every scene from the first body scene to
    the end card shows the phone (a zoom once dropped the frame and floated a bare screenshot).
 4. A heading that types out is complete at least half a second before its scene cuts away (the
-   last heading was cut off at "Friends and th").
+   last heading was cut off at "Friends and th"), in the templates that show headings.
 
 Checks 2 and 3 compare pixels: each frame is drawn again without its captions, or without the
 phone's frame, and the difference shows exactly where those pixels are.
@@ -139,7 +139,7 @@ def check(template, opening):
 
     # 4. Typed headings are complete half a second before their cut
     for s in body:
-        if not s.get('head') or s['t1'] - .5 < s['t0']:
+        if not ad.tpl.heads or not s.get('head') or s['t1'] - .5 < s['t0']:
             continue
         t = s['t1'] - .5
         _, tr = draw(ad, t)
@@ -187,7 +187,7 @@ def main():
     test_short_scene_heading_fades_in()
     errors = []
     for key in templates.TEMPLATES:
-        for opening in ('hand', 'phone'):
+        for opening in ('hand', 'phone') if key == 'showcase' else ('hand',):  # only showcase draws the opening style
             e = check(key, opening)
             print(f'{key}/{opening}: {"ok" if not e else f"{len(e)} problems"}')
             errors += e

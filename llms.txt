@@ -1,14 +1,14 @@
 # ForgeLabs App Ad Studio
 
-> A web app that turns an app's screenshots and screen recordings into ready-to-test vertical video ads for Reels, TikTok and Shorts. Anyone can preview hooks from a store link without an account; an account gets a watermarked sample pack, and clean files are $15 a pack, or $30 a month for 5 packs, or $49 a month for 10.
+> A web app that turns an app's screenshots and screen recordings into ready-to-test vertical video ads for Reels, TikTok and Shorts. Anyone can preview hooks from a store link without an account; an account gets a watermarked sample set, and clean files are $15 a set, or $30 a month for 5 sets, or $49 a month for 10.
 
-The founder names the app, says what it does in one line, uploads its real screens (or pastes an App Store or Google Play link, which fills these in) and picks hooks. The Studio checks every hook for claims ad platforms reject, then renders a pack: three to five 1080x1920 videos that share one body (so a test compares only the hooks), with an AI voiceover, word-by-word captions, 4:5 and 9:16 images, .srt caption files, ad copy and a test plan. It doesn't run ads or connect to ad accounts.
+The founder names the app, says what it does in one line, uploads its real screens (or pastes an App Store or Google Play link, which fills these in) and picks hooks. The Studio checks every hook for claims ad platforms reject, then renders a set: three to five 1080x1920 videos that share one body (so a test compares only the hooks), with an AI voiceover, word-by-word captions, 4:5 and 9:16 images, .srt caption files, ad copy and a test plan. It doesn't run ads or connect to ad accounts.
 
 - [Home page](https://forgelaboratory.net/): what the Studio does, example ads, pricing and FAQ
 - [How to make video ads for your app](https://forgelaboratory.net/guide/app-video-ads/): the core method, from hook to test
 - [App ad hook examples](https://forgelaboratory.net/hooks/): eight hook types with patterns, real hooks and their Meta results, and lines that fail
 - [App video ad examples](https://forgelaboratory.net/examples/): three real ads with scripts, structure and results
-- [FAQ](https://forgelaboratory.net/faq/): what the Studio does, the pack, AI hooks and voices, ad approval, pricing and data
+- [FAQ](https://forgelaboratory.net/faq/): what the Studio does, what you get, AI hooks and voices, ad approval, pricing and data
 - [Case study: StockMatcherAI](https://forgelaboratory.net/case-studies/stockmatcherai/): real Meta results from ads made with the engine
 - [Sign up](https://forgelaboratory.net/app/?new=1)
 

@@ -1,7 +1,11 @@
 // ForgeLabs App Ad Studio: start a project from a store link.
 //
 //   POST { url }   an App Store or Google Play link
-//   200  { store, name, seller, subtitle, description, category, rating, ratings, icon, screenshots: [url] }
+//   200  { store, name, seller, subtitle, description, category, rating, ratings, icon, screenshots: [url], reviews: [text] }
+//
+// reviews: up to eight of the App Store's most helpful four- and five-star reviews (title and text), so the
+// script can be written from what real users say they use the app for. Google Play's listing page doesn't
+// carry them without a browser, so its reviews are empty.
 //
 // Only reads public listings, and only from Apple and Google: the app's id is taken out of the link
 // and the request is built here, so a link can never point this function anywhere else. The App
@@ -106,6 +110,14 @@ export async function apple(id: string, country: string) {
   } catch (e) {
     console.error("no subtitle:", (e as Error).message);
   }
+  // The most helpful reviews, from Apple's public review feed; the import still works without them
+  let reviews: string[] = [];
+  try {
+    const feed = await get(`https://itunes.apple.com/${country}/rss/customerreviews/page=1/id=${id}/sortby=mosthelpful/json`);
+    if (feed.ok) reviews = topReviews((await feed.json())?.feed?.entry);
+  } catch (e) {
+    console.error("no reviews:", (e as Error).message);
+  }
   // Apple serves each image at any size up to the original; ask for the original
   const full = (u: string) => u.replace(/\/[^/]+$/, "/2000x0w.png");
   return {
@@ -119,7 +131,23 @@ export async function apple(id: string, country: string) {
     ratings: app.userRatingCount,
     icon: app.artworkUrl512 ? app.artworkUrl512.replace(/\/[^/]+$/, "/1024x1024bb.png") : "",
     screenshots: (app.screenshotUrls ?? []).map(full),
+    reviews,
   };
+}
+
+/* Four- and five-star reviews with something to say, title then text, at most eight */
+export function topReviews(entries: unknown): string[] {
+  const list = Array.isArray(entries) ? entries : entries ? [entries] : [];
+  const out: string[] = [];
+  for (const e of list as Record<string, { label?: string }>[]) {
+    const stars = Number(e?.["im:rating"]?.label), body = text(unescape(e?.content?.label ?? ""), 600);
+    if (stars < 4 || body.length < 30) continue;
+    const title = text(unescape(e?.title?.label ?? ""), 80);
+    const lead = title && !body.toLowerCase().startsWith(title.toLowerCase()) ? (/[.!?]$/.test(title) ? `${title} ` : `${title}. `) : "";
+    out.push(text(lead + body, 300));
+    if (out.length === 8) break;
+  }
+  return out;
 }
 
 export async function google(id: string) {
@@ -149,6 +177,7 @@ export async function google(id: string) {
     ratings: stars ? Number(stars[2]) : null,
     icon: icon ? `${icon}=s1024` : "",
     screenshots: shots.map((s) => `${s}=w1080`),
+    reviews: [] as string[],
   };
 }
 
@@ -184,6 +213,7 @@ Deno.serve(async (req) => {
       ratings: Number.isInteger(app.ratings) && app.ratings > 0 ? app.ratings : null,
       icon: safe(app.icon),
       screenshots: app.screenshots.map(safe).filter(Boolean).slice(0, MAX_SHOTS),
+      reviews: (app.reviews ?? []).map((r: string) => text(r, 300)).filter(Boolean).slice(0, 8),
     });
   } catch (e) {
     console.error("store import failed:", (e as Error).message);

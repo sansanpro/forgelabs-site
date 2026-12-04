@@ -1,7 +1,8 @@
 """The worker's checks on a batch spec, without Supabase: a spec shaped like the one
 assets/studio.js builds is turned into an engine job and previewed, and specs that reach into
 another account or break the limits are refused, including a pack whose videos don't each have
-their own hook.
+their own hook. The look the customer chooses (template, font, music, voice and delivery, a selfie
+clip) is checked too, and a "Watch me" hook needs real footage of the customer.
 
     .venv/bin/python -m tests.test_worker        from engine/ (needs tests/fixture/: run make_fixture first)
 """
@@ -19,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import worker  # noqa: E402
-from forge_engine import pack, render  # noqa: E402
+from forge_engine import pack, render, styles  # noqa: E402
 
 OWNER = '11111111-1111-1111-1111-111111111111'
 FIX = os.path.join(HERE, 'fixture')
@@ -29,7 +30,8 @@ class FakeSupabase:
     """Serves uploads from tests/fixture/ by file name, as if they were in storage."""
     def download(self, bucket, path, dest):
         assert bucket == 'studio-uploads'
-        shutil.copy(os.path.join(FIX, path.rsplit('/', 1)[-1]), dest)
+        name = path.rsplit('/', 1)[-1]
+        shutil.copy(os.path.join(FIX, 'scroll.mp4' if name.startswith('selfie') else name), dest)
 
 
 class JobSupabase(FakeSupabase):
@@ -113,7 +115,8 @@ def main():
         assert job.voice['id'] == 'JBFqnCBsd6RMkjVDRZzb' and job.icon
         assert job.effects == {'sfx': True, 'type': True, 'camera': True}
         assert [s.get('auto') for s in job.body] == [None, True, None]
-        assert job.data['brief'] == {'one_liner': 'A habit tracker with streaks.', 'comparison': '', 'category': 'general'}
+        assert job.data['brief'] == {'one_liner': 'A habit tracker with streaks.', 'comparison': '', 'category': 'general', 'store_category': ''}
+        assert job.category == 'habits' and job.font == 'outfit' and job.template in styles.TEMPLATES, (job.category, job.font, job.template)
         m = pack.make_preview(job, os.path.join(d, 'out'), log=lambda *_: None)
         assert m['strips'], m
         print('spec from the app: built and previewed', m['strips'])
@@ -145,10 +148,28 @@ def main():
     d = tempfile.mkdtemp()
     try:
         job = worker.build_job(spec(voice={'id': 'someone-elses-cloned-voice', 'speed': 9}), OWNER, d, FakeSupabase())
-        assert job.voice['id'] == 'JBFqnCBsd6RMkjVDRZzb' and job.voice['speed'] == 1.2
-        print('unknown voice and speed fall back to George at 1.2')
+        assert job.voice['id'] in styles.VOICES and styles.VOICES[job.voice['id']][3] == 'upbeat' and job.voice['speed'] == 1.2, job.voice
+        print('an unknown voice falls back to one that suits a habit app, the speed to 1.2:', styles.VOICES[job.voice['id']][0])
+        job = worker.build_job(spec(template='features', music='calm', voice={'id': 'auto', 'delivery': 'conversational'},
+                                    brand=dict(spec()['brand'], font='fraunces', theme={'style': 'dark'}),
+                                    compare={'before': 'Sticky notes'}), OWNER, d, FakeSupabase())
+        assert job.template == 'features' and job.music == {'mood': 'calm'} and job.font == 'fraunces' and job.body_font == 'dmsans'
+        assert job.voice['stability'] == .32 and job.voice['style'] == .35 and job.compare == {'before': 'Sticky notes'}
+        assert job.theme['accent'] != (255, 122, 46), 'no colour picked: it comes from the icon'
+        job = worker.build_job(spec(template='<script>', music='none', brand=dict(spec()['brand'], font='../../x.ttf')), OWNER, d, FakeSupabase())
+        assert job.template in styles.TEMPLATES and job.music is False and job.font == 'outfit'
+        print('the chosen look is kept; unknown templates and fonts fall back to the category\'s, "none" turns the music off')
+        selfie = {'selfie': f'{OWNER}/proj/selfie.mp4', 'template': 'ugc'}
+        watch = [{'id': 'h1-watch', 'say': 'Watch me tick off three habits before breakfast.'}]
+        job = worker.build_job(spec(hooks=watch, **selfie), OWNER, d, FakeSupabase())
+        assert job.template == 'ugc' and job.selfie and os.path.exists(job.selfie)
+        print('a "Watch me" hook with a selfie clip: built as UGC')
     finally:
         shutil.rmtree(d, ignore_errors=True)
+    ok &= refused(spec(hooks=watch), 'a "Watch me" hook without a selfie clip')
+    ok &= refused(spec(hooks=watch, selfie=f'{OWNER}/proj/selfie.mp4', template='demo'), 'a "Watch me" hook in a template that never shows the selfie')
+    ok &= refused(spec(selfie='22222222-2222-2222-2222-222222222222/proj/selfie.mp4', template='ugc'), "another account's selfie clip")
+    ok &= refused(spec(selfie=f'{OWNER}/proj/selfie.gif', template='ugc'), 'a selfie clip that is not a video')
 
     # A sample's clean files go where the account can't read them; a subscriber's pack is uploaded as it is
     sb = JobSupabase(spec(hooks=three))

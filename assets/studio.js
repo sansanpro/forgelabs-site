@@ -13,17 +13,53 @@
   var ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN1aWpxb29yamd2bHlpeWl6Z3hpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQxNTUwMjMsImV4cCI6MjEwOTczMTAyM30.jwsfTktibmwUHKj3Gn6Ulk-TQJv__xczdQ5VgQvbXx8";
   var MAX_HOOKS = 5, MAX_ASSETS = 30, MAX_BYTES = 50 * 1024 * 1024;
 
-  /* The worker accepts only these voices (engine/worker.py VOICES) */
+  /* The worker accepts only these voices (engine/worker.py VOICES). The first four cover female and
+     male, upbeat and calm, American and British; "auto" lets the engine pick one that suits the app,
+     different from app to app (engine/forge_engine/styles.py voice_for). */
   var VOICES = [
-    ["JBFqnCBsd6RMkjVDRZzb", "George", "British, warm storyteller", "george"],
-    ["Xb7hH8MSUJpSbSDYk0k2", "Alice", "British, clear and engaging", "alice"],
-    ["nPczCjzI2devNBz1zQrb", "Brian", "American, deep and resonant", "brian"],
+    ["cgSgspJ2msm6clMCkdW9", "Jessica", "American, bright and upbeat", "jessica"],
+    ["TX3LPaxmHKxFdv7VOQHJ", "Liam", "American, energetic", "liam"],
+    ["Xb7hH8MSUJpSbSDYk0k2", "Alice", "British, clear and calm", "alice"],
+    ["JBFqnCBsd6RMkjVDRZzb", "George", "British, warm and calm", "george"],
     ["EXAVITQu4vr4xnSDxMaL", "Sarah", "American, confident and reassuring", "sarah"],
-    ["TX3LPaxmHKxFdv7VOQHJ", "Liam", "American, energetic creator", "liam"],
-    ["cgSgspJ2msm6clMCkdW9", "Jessica", "American, bright and playful", "jessica"],
+    ["nPczCjzI2devNBz1zQrb", "Brian", "American, deep and resonant", "brian"],
     ["IKne3meq5aSn9XLyUdCD", "Charlie", "Australian, deep and energetic", "charlie"],
     ["SAz9YHcvj6GT2YYXdXww", "River", "American, relaxed and neutral", "river"]
   ];
+  var FEATURED = 4;
+  var DELIVERY = [["polished", "Polished", "Steady and clear, like a trailer"], ["conversational", "Conversational", "Looser, like someone telling a friend"]];
+  /* How the ad looks (engine/forge_engine/templates.py), in the order they're offered */
+  var TEMPLATES = [
+    ["demo", "Fast-cut demo", "Quick cuts through your app, punch-ins on what each line names, words that pop."],
+    ["problem", "Problem, then the fix", "The problem alone on a plain screen, then your app solving it."],
+    ["compare", "Before and after", "The old way struck out beside your app, then your app takes over."],
+    ["features", "Top features", "One numbered beat per feature, phones sliding in one after another."],
+    ["showcase", "Showcase", "A hand swiping through your app, headings typed over each screen."],
+    ["ugc", "Creator style", "A hand holding your phone over a recording, casual captions, your own selfie clip as the opener."]
+  ];
+  var FONTS = [["auto", "Suits your app"], ["inter", "Inter"], ["jakarta", "Plus Jakarta Sans"], ["manrope", "Manrope"], ["dmsans", "DM Sans"],
+    ["sora", "Sora"], ["outfit", "Outfit"], ["nunito", "Nunito (rounded)"], ["spacegrotesk", "Space Grotesk"], ["bricolage", "Bricolage (bold)"],
+    ["fraunces", "Fraunces (serif)"]];
+  var MOODS = [["auto", "Suits your app"], ["upbeat", "Upbeat"], ["calm", "Calm"], ["warm", "Warm"], ["playful", "Playful"], ["energetic", "Energetic"], ["none", "No music"]];
+  /* The app's kind, for the defaults above: the same words, in the same order, as styles.py */
+  var KINDS = [
+    ["habits", /\bhabits?\b|\bstreaks?\b|\broutines?\b/i, ["demo", "problem"], "upbeat"],
+    ["fitness", /\b(fitness|workouts?|gym|running|runs?|exercis\w*|yoga|steps|training)\b/i, ["demo", "problem"], "upbeat"],
+    ["health", /\b(health\w*|medical|meditat\w*|sleep|therapy|mental|diet\w*|nutrition|calories|weight)\b/i, ["problem", "features"], "upbeat"],
+    ["finance", /\b(financ\w*|budget\w*|money|banking|invest\w*|stocks?|savings?|expenses?|spending|tax(es)?|crypto\w*|loans?|credit)\b/i, ["features", "compare"], "calm"],
+    ["productivity", /\b(productiv\w*|tasks?|to-?dos?|notes?|calendar|planner|focus|projects?|business|utilities|work)\b/i, ["compare", "features"], "calm"],
+    ["education", /\b(educat\w*|learn\w*|language|lessons?|study|studying|courses?|quiz\w*|school|reference|books?)\b/i, ["features", "problem"], "warm"],
+    ["kids", /\b(kids?|children|child|toddlers?|preschool\w*)\b/i, ["demo", "features"], "playful"],
+    ["games", /\b(games?|gaming|puzzles?|arcade|casual|trivia)\b/i, ["demo", "features"], "energetic"],
+    ["dating", /\b(dating|singles|matchmaking)\b/i, ["problem", "demo"], "warm"],
+    ["social", /\b(social|friends|chat|messag\w*|community|photo\w*|video|entertainment|music)\b/i, ["demo", "compare"], "upbeat"],
+    ["food", /\b(food|drink|recipes?|cook\w*|meals?|restaurants?)\b/i, ["demo", "features"], "warm"],
+    ["travel", /\b(travel|trips?|flights?|hotels?|navigation|maps?)\b/i, ["features", "demo"], "warm"],
+    ["shopping", /\b(shop\w*|deals?|coupons?|store|fashion)\b/i, ["demo", "compare"], "upbeat"],
+    ["lifestyle", /\b(lifestyle|home|weather|astrology|journal\w*|beauty)\b/i, ["features", "compare"], "warm"]
+  ];
+  var ANGLE_TEMPLATE = { pain: "problem", problem: "problem", comparison: "compare", watch: "demo", result: "features", outcome: "features", proof: "features" };
+  var MAX_SELFIE_S = 10;
   var CATEGORIES = [
     ["comparison", "Comparison", "It's like [an app everyone knows], but for [what yours does]."],
     ["problem", "Problem", "Everyone says [common advice]. Nobody explains [the hard part]."],
@@ -69,15 +105,15 @@
   };
   var ERRORS = {
     not_signed_in: "Sign in again.",
-    no_packs_left: "You've made your sample pack. Subscribe to make packs without the watermark.",
-    plan_packs_used: "You've made this month's packs. Write to us through the contact page if you need more.",
-    not_subscribed: "The clean files come with a bought pack or a subscription.",
+    no_packs_left: "You've made your sample ads. Buy a set or subscribe to make ads without the watermark.",
+    plan_packs_used: "You've made this month's sets. Write to us through the contact page if you need more.",
+    not_subscribed: "The clean files come with a bought set or a subscription.",
     try_limit: "That's a few tries today. Create an account to keep going, and your hooks come with you.",
     preview_limit: "That's 40 previews today. Previews reset tomorrow.",
-    already_queued: "That pack is already queued.",
+    already_queued: "Those ads are already queued.",
     too_many_queued: "You already have two renders waiting. Start this one when one of them is done.",
     hooks_1_to_5: "Pick between one and five hooks.",
-    pack_needs_3_hooks: "Pick at least three hooks. Each video opens with its own, so the pack compares them.",
+    pack_needs_3_hooks: "Pick at least three hooks. Each video opens with its own, so the set compares them.",
     hooks_must_differ: "Two of the picked hooks are the same. Each video needs a different one.",
     ai_unavailable: "AI suggestions aren't switched on yet. Use the templates, or write your own.",
     ai_daily_limit: "AI suggestions are used up for today. They reset tomorrow; the templates still work.",
@@ -292,7 +328,12 @@
     sc.body = Array.isArray(sc.body) ? sc.body : [];
     sc.opening = sc.opening || { style: "hand", screens: [] };
     sc.theme = sc.theme || { style: "dark", accent: "#FF7A2E" };
-    sc.voice = sc.voice || { id: VOICES[0][0], speed: 1.15 };
+    sc.voice = sc.voice || { id: "auto", speed: 1.15 };
+    /* Projects from before "auto" got George whether or not anyone chose him */
+    if (sc.voice.id === "JBFqnCBsd6RMkjVDRZzb" && !sc.voice.picked) sc.voice.id = "auto";
+    sc.template = sc.template || "auto";
+    sc.font = sc.font || "auto";
+    sc.music = sc.music || "auto";
     return sc;
   }
   function packsLeft() {
@@ -328,7 +369,7 @@
       '<div class="auth"><a class="brand" href="/"><i></i>ForgeLabs <span class="sub">App Ad Studio</span></a><div class="card">' +
       "<h1>" + (up ? "Create your account" : "Sign in") + "</h1>" +
       (up ? '<p class="small next">' + (t ? "Next, the Studio sets up " + esc(t.name || "your app") + " with your hooks. " : "Next, paste your store link. ") +
-        "Your first pack is a watermarked sample to watch and share. Clean packs are $15 each, or from $30 a month.</p>" : "") +
+        "Your first set of ads is a watermarked sample to watch and share. Clean sets are $15 each, or from $30 a month.</p>" : "") +
       (notice ? '<p class="small muted" role="status">' + esc(notice) + "</p>" : "") +
       '<div id="a-oauth"></div>' +
       '<form id="authf" style="margin-top:16px" novalidate>' +
@@ -483,14 +524,14 @@
       "<main>" + inner + "</main>";
     document.getElementById("signout").onclick = signOut;
   }
-  /* "4 of 5 packs left this month, 1 bought", "1 sample pack left", ... for the header */
+  /* "4 of 5 sets left this month, 1 bought", "1 sample set left", ... for the header */
   function packsText() {
     var a = S.account, parts = [], n = function (k, what) { return k + " " + what + (k === 1 ? "" : "s"); };
-    if (a.is_admin) return "Unlimited packs";
-    if (paid()) parts.push(monthLeft() + " of " + n(a.plan_packs, "pack") + " left this month");
-    if (a.paid_packs > 0) parts.push(paid() ? a.paid_packs + " bought" : n(a.paid_packs, "pack"));
-    if (!paid() && a.free_packs - a.packs_used > 0) parts.push(n(a.free_packs - a.packs_used, "sample pack") + " left");
-    return parts.join(", ") || "No packs left";
+    if (a.is_admin) return "Unlimited sets";
+    if (paid()) parts.push(monthLeft() + " of " + n(a.plan_packs, "set") + " left this month");
+    if (a.paid_packs > 0) parts.push(paid() ? a.paid_packs + " bought" : n(a.paid_packs, "set"));
+    if (!paid() && a.free_packs - a.packs_used > 0) parts.push(n(a.free_packs - a.packs_used, "sample set") + " left");
+    return parts.join(", ") || "No sets left";
   }
   function setupNeeded() {
     shell('<div class="card"><h1>The Studio is being set up</h1><p class="muted" style="margin-top:10px">' +
@@ -507,12 +548,12 @@
   /* The ways to pay, as the pricing section shows them. studio-billing has the Stripe prices, and
      studio_queue() and studio_accounts.plan_packs enforce the packs. */
   var PLANS = [
-    { id: "pack", name: "One pack", price: "$15", per: "once", packs: 1,
-      say: "One pack of three to five videos without the watermark. Spend it on a new pack, or on a sample's clean files. It doesn't expire." },
+    { id: "pack", name: "One set", price: "$15", per: "once", packs: 1,
+      say: "One set of three to five videos without the watermark. Spend it on new ads, or on a sample's clean files. It doesn't expire." },
     { id: "starter", name: "Starter", price: "$30", per: "a month", packs: 5,
-      say: "5 packs a month, up to 25 videos, without the watermark, and every sample clean. $6 a pack." },
+      say: "5 sets a month, up to 25 videos, without the watermark, and every sample clean. $6 a set." },
     { id: "pro", name: "Pro", price: "$49", per: "a month", packs: 10,
-      say: "10 packs a month, up to 50 videos, without the watermark, and every sample clean. $4.90 a pack." }
+      say: "10 sets a month, up to 50 videos, without the watermark, and every sample clean. $4.90 a set." }
   ];
   function planOf(packs) { return PLANS.filter(function (x) { return x.packs === packs && x.id !== "pack"; })[0]; }
   var TRY_STEPS = [["listing", "Reading your store listing"], ["hooks", "Writing five hooks, one per angle"], ["check", "Checking every claim"]];
@@ -541,8 +582,8 @@
   /* What's free and what isn't, in three lines */
   function plansHtml() {
     return '<ol class="tiers"><li><b>Preview</b><span>Five hooks, their claim checks and your ad\'s first second, here, without an account.</span></li>' +
-      "<li><b>Sample</b><span>With an account: a pack of three to five videos with your voiceover, captions and images, watermarked.</span></li>" +
-      "<li><b>Clean files</b><span>$15 for a pack, or $30 a month for 5 packs, or $49 for 10. Your sample comes clean too.</span></li></ol>";
+      "<li><b>Sample</b><span>With an account: a set of three to five videos with your voiceover, captions and images, watermarked.</span></li>" +
+      "<li><b>Clean files</b><span>$15 for a set, or $30 a month for 5 sets, or $49 for 10. Your sample comes clean too.</span></li></ol>";
   }
   function renderTry() {
     S.project = null;
@@ -581,11 +622,11 @@
     var name = esc(t.brief.name || "your app");
     outside('<div class="review"><div class="rv-main">' +
       '<div class="card flow"><h2>Hooks for ' + name + "</h2>" +
-      '<p class="muted small">Each video in a pack opens with a different hook, so the pack shows which one works. Tap one to see it over your first screen.</p>' +
+      '<p class="muted small">Each video in a set opens with a different hook, so the set shows which one works. Tap one to see it over your first screen.</p>' +
       '<div id="h-list">' + (t.hooks.length ? t.hooks.map(tryCard).join("") : '<p class="small muted">No hooks this time. Try again in a minute.</p>') + "</div></div>" +
       '<div class="card flow go"><h2>Make the video</h2>' +
-      '<p class="small">Create an account and the Studio sets ' + name + " up with these hooks, writes the script and renders a sample pack: a video for each hook with your voiceover and captions, plus images, ad copy and a test plan.</p>" +
-      '<p class="small muted">The sample is watermarked so you can watch it and share it. Clean packs are $15 each, or from $30 a month.</p>' +
+      '<p class="small">Create an account and the Studio sets ' + name + " up with these hooks, writes the script and renders sample ads: a video for each hook with your voiceover and captions, plus images, ad copy and a test plan.</p>" +
+      '<p class="small muted">The sample is watermarked so you can watch it and share it. Clean sets are $15 each, or from $30 a month.</p>' +
       '<div class="row"><a class="btn pri big" href="#/signup">Create an account</a><a class="btn" href="#/signin">Sign in</a>' +
       '<button class="btn link small" id="try-new" type="button">Try another app</button></div></div></div>' +
       '<aside class="rv-side"><div class="pv"><canvas id="pv" width="540" height="960" role="img" aria-label="Preview: the hook over your app\'s first screen"></canvas></div>' +
@@ -670,19 +711,19 @@
         '<p class="amt">' + esc(pl.price) + "<small> " + esc(pl.per) + "</small></p><p class=\"small\">" + esc(pl.say) + "</p>" +
         (mine ? '<p class="small good">Your plan</p>'
           : other ? '<button class="btn" type="button" data-manage>Switch to ' + esc(pl.name) + "</button>"
-          : '<button class="btn' + (pl.id === "pro" ? " pri" : "") + '" type="button" data-plan="' + esc(pl.id) + '">' + (pl.id === "pack" ? "Buy one pack" : "Choose " + esc(pl.name)) + "</button>") +
+          : '<button class="btn' + (pl.id === "pro" ? " pri" : "") + '" type="button" data-plan="' + esc(pl.id) + '">' + (pl.id === "pack" ? "Buy one set" : "Choose " + esc(pl.name)) + "</button>") +
         "</div>";
     };
     shell('<div class="card flow subscribe"><h1>' + (a.is_admin ? "Your plan" : cur ? "You're on " + esc(cur.name) : "Get the clean files") + "</h1>" +
       (a.is_admin ? "<p>Your account has no limits.</p>"
         : cur ? "<p>Paid until " + esc(new Date(a.subscribed_until).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })) + ". " +
-            monthLeft() + " of your " + a.plan_packs + " packs are left this month" + (a.paid_packs > 0 ? ", and " + a.paid_packs + " bought" : "") +
-            ". Every pack comes out without the watermark, and your samples have their clean files on their own pages.</p>"
-        : "<p>Your sample pack is watermarked so you can watch it and share it. For ads you can run, without the watermark:</p>") +
+            monthLeft() + " of your " + a.plan_packs + " sets are left this month" + (a.paid_packs > 0 ? ", and " + a.paid_packs + " bought" : "") +
+            ". Every set comes out without the watermark, and your samples have their clean files on their own pages.</p>"
+        : "<p>Your sample ads are watermarked so you can watch them and share them. For ads you can run, without the watermark:</p>") +
       (a.is_admin ? "" : '<div class="plancards">' + PLANS.map(card).join("") + "</div>") +
       '<div class="row">' + (a.stripe_customer ? '<button class="btn" id="sub-manage" type="button" data-manage>Manage billing</button>' : "") +
       '<a class="btn" href="#/">Back to your apps</a></div>' +
-      '<p class="small muted">You pay through Stripe. Cancel a subscription any time from here, and it runs to the end of the month you\'ve paid for. A pack you buy once doesn\'t expire.</p>' +
+      '<p class="small muted">You pay through Stripe. Cancel a subscription any time from here, and it runs to the end of the month you\'ve paid for. A set you buy once doesn\'t expire.</p>' +
       '<p class="small" id="sub-msg" role="status"></p><div id="sub-ask"></div></div>');
     root.querySelectorAll("[data-plan]").forEach(function (el) { el.onclick = function () { billing("checkout", el, el.getAttribute("data-plan")); }; });
     root.querySelectorAll("[data-manage]").forEach(function (el) { el.onclick = function () { billing("portal", el); }; });
@@ -696,8 +737,8 @@
       : function () { return restJson("studio_batches?id=eq." + encodeURIComponent(ref) + "&select=id,project_id,unlocked").then(function (d) { return d[0] && d[0].unlocked ? d[0] : null; }); };
     var wait = function () {
       check().then(function (done) {
-        if (done && ref === "pack") { toast("Your pack is ready to use."); location.hash = "#/"; return; }
-        if (done) { toast("This pack is clean now."); location.hash = "#/app/" + done.project_id + "/make/" + done.id; return; }
+        if (done && ref === "pack") { toast("Your set is ready to use."); location.hash = "#/"; return; }
+        if (done) { toast("These ads are clean now."); location.hash = "#/app/" + done.project_id + "/make/" + done.id; return; }
         if (++tries < 20) { setTimeout(function () { if (location.hash === here) wait(); }, 2000); return; }
         shell('<div class="card flow subscribe"><h1>Almost there</h1><p>Stripe hasn\'t confirmed your payment yet. Reload this page in a minute. ' +
           'If it still says this, <a href="/contact/">write to us</a> and we\'ll sort it out.</p></div>');
@@ -756,9 +797,9 @@
         '<p class="small muted">Edited ' + esc(when(p.updated_at)) + "</p></a>";
     }).join("");
     shell('<div class="card flow start">' + startHtml("h1") + "</div>" +
-      (paid() ? '<div class="banner">You\'re on ' + esc((planOf(S.account.plan_packs) || { name: "a subscription" }).name) + ": your packs come out without the watermark.</div>"
-        : '<div class="banner">Your account comes with a sample pack: three to five videos, each opening with a different hook, watermarked so you can watch and share them. ' +
-          'Clean packs are $15 each, or from $30 a month. <a href="#/subscribe">See the plans</a></div>') +
+      (paid() ? '<div class="banner">You\'re on ' + esc((planOf(S.account.plan_packs) || { name: "a subscription" }).name) + ": your ads come out without the watermark.</div>"
+        : '<div class="banner">Your account comes with sample ads: three to five videos, each opening with a different hook, watermarked so you can watch and share them. ' +
+          'Clean sets are $15 each, or from $30 a month. <a href="#/subscribe">See the plans</a></div>') +
       (S.projects.length ? '<h2 class="list-head">Your apps</h2><div class="apps">' + cards + "</div>" : ""));
     wireStart(function (url) {
       return newProject({ store_url: url }).then(function (p) {
@@ -1139,7 +1180,8 @@
     if (plats.indexOf(store) < 0) plats.push(store);
     var nb = Object.assign({}, b, {
       store_url: url, platforms: plats, store_text: String(d.description || "").slice(0, 1500), store_category: d.category || "",
-      store_rating: d.rating || null, store_ratings: d.ratings || null
+      store_rating: d.rating || null, store_ratings: d.ratings || null,
+      store_reviews: (Array.isArray(d.reviews) ? d.reviews : []).slice(0, 8).map(function (r) { return String(r).slice(0, 300); })
     });
     if (!b.name) nb.name = d.name;
     if (!b.one_liner) nb.one_liner = storeLine(d);
@@ -1285,6 +1327,8 @@
       out.push(["block", "Says something about the viewer's personal situation. Ad platforms reject this: describe the situation, not the person."]);
     var data = t.match(/\b(?:your|you've been)\s+(spending|money's|money has|bank(?: account)?|transactions|purchases|browsing|location|messages|photos|contacts|health data|sleep data|portfolio|holdings)\b/i);
     if (data) out.push(["warn", "Sounds like the app sees the viewer's " + data[1].toLowerCase() + ". Make sure it really does, or reword."]);
+    if (watchMe(t) && !(S.project && script().selfie))
+      out.push(["block", "Says \"Watch me\", but the ad only shows your app. Add your own selfie clip under Style, or reword it, like \"Watch this…\"."]);
     var brand = BRANDS.filter(function (x) { return new RegExp("\\b" + x + "\\b").test(t); })[0];
     if (brand) out.push(["info", "Uses " + brand + "'s name: fine as a comparison, without their logo or colours."]);
     return out;
@@ -1330,7 +1374,7 @@
     seedScript();
     pane('<div class="review"><div class="rv-main">' +
       '<div class="card flow"><div class="row"><h2>Your hooks</h2><span class="spacer"></span><span class="small" id="h-count"></span></div>' +
-      '<p class="muted small">Each video opens with a different hook, so the pack shows which one works. Pick three to five.</p>' +
+      '<p class="muted small">Each video opens with a different hook, so the set shows which one works. Pick three to five.</p>' +
       (POLICY[b.category] ? '<div class="banner warn small">' + esc(POLICY[b.category]) + "</div>" : "") +
       '<div id="h-note"></div><div id="h-list"></div>' +
       '<div class="row h-more">' + (S.ai === false ? "" : '<button class="btn small" id="h-ai" type="button">Five more ideas</button>') +
@@ -1501,6 +1545,7 @@
     var b = Object.assign({}, brief());
     b.name = b.name || (S.project && S.project.name) || "";
     b.platforms = (b.platforms || []).join(", ");
+    b.has_selfie = !!(S.project && script().selfie);  // only then may a hook promise a person on camera
     return b;
   }
   /* The screens the copywriter sees: its id, label and kind, and the upload path it signs to look at */
@@ -1630,11 +1675,13 @@
   function renderChips() {
     var box = document.getElementById("pchips");
     if (!box) return;
-    var sc = script(), cta = platformCta(), v = VOICES.filter(function (x) { return x[0] === sc.voice.id; })[0] || VOICES[0];
+    var sc = script(), cta = platformCta(), v = VOICES.filter(function (x) { return x[0] === sc.voice.id; })[0];
     var lines = sc.body.filter(function (s) { return s.say; }).length;
+    var t = TEMPLATES.filter(function (x) { return x[0] === styleOf(); })[0];
     var list = [
       ["script", "Script", esc(lines >= 2 ? lines + " lines" : "Needs two lines"), lines < 2],
-      ["voice", "Voice", esc(v[1] + ", " + v[2].split(",")[0])],
+      ["style", "Style", esc((sc.template === "auto" ? "Auto: " : "") + t[1]), needsSelfie()],
+      ["voice", "Voice", esc(v ? v[1] + ", " + v[2].split(",")[0] : "Suits your app")],
       ["look", "Colour", '<i class="sw" style="background:' + accent() + '"></i>' + (sc.theme.style === "light" ? "Light" : "Dark")],
       ["end", "End card", esc(sc.button || cta[1])]
     ];
@@ -1649,7 +1696,7 @@
   function renderPanel() {
     var box = document.getElementById("panel");
     if (!box) return;
-    var html = { script: scriptPanel, voice: voicePanel, look: lookPanel, end: endPanel }[S.panel];
+    var html = { script: scriptPanel, style: stylePanel, voice: voicePanel, look: lookPanel, end: endPanel }[S.panel];
     box.innerHTML = html ? '<div class="panel">' + html() + "</div>" : "";
     if (!html) return;
     wireFields(box);
@@ -1677,6 +1724,13 @@
         S.playing.play().catch(function () { toast("Couldn't play that sample."); });
       };
     });
+    box.querySelectorAll("[data-tpl]").forEach(function (el) {
+      el.onclick = function () { sc.template = el.getAttribute("data-tpl"); later({ script: sc }); renderPanel(); renderChips(); renderGo(); };
+    });
+    var selfie = document.getElementById("selfie-up");
+    if (selfie) selfie.onchange = function () { addSelfie(selfie.files[0]); };
+    var dropSelfie = document.getElementById("selfie-del");
+    if (dropSelfie) dropSelfie.onclick = function () { delete sc.selfie; later({ script: sc }); renderPanel(); renderChips(); renderGo(); };
     var fromIcon = document.getElementById("th-icon");
     if (fromIcon) fromIcon.onclick = function () {
       sc.theme = Object.assign({}, sc.theme, { accent: sc.theme.from_icon, picked: false });
@@ -1699,13 +1753,79 @@
       '<button class="btn small" id="sc-add" type="button"' + (sc.body.length >= 5 ? " disabled" : "") + ">Add a line</button>";
   }
   function voicePanel() {
-    var sc = script();
-    return '<div class="voices">' + VOICES.map(function (v) {
+    var sc = script(), more = VOICES.slice(FEATURED).some(function (v) { return v[0] === sc.voice.id; });
+    var card = function (v) {
       return '<label class="voice' + (sc.voice.id === v[0] ? " on" : "") + '"><input type="radio" name="voice" value="' + v[0] + '"' + (sc.voice.id === v[0] ? " checked" : "") + ">" +
-        "<b>" + v[1] + '</b><span class="small muted">' + v[2].split(",")[0] + '</span><button class="btn small link" type="button" data-play="' + v[3] + '" aria-label="Play ' + v[1] + '">▶</button></label>';
-    }).join("") + "</div>" +
+        "<b>" + v[1] + '</b><span class="small muted">' + v[2] + '</span><button class="btn small link" type="button" data-play="' + v[3] + '" aria-label="Play ' + v[1] + '">▶</button></label>';
+    };
+    return '<div class="voices"><label class="voice' + (sc.voice.id === "auto" ? " on" : "") + '"><input type="radio" name="voice" value="auto"' + (sc.voice.id === "auto" ? " checked" : "") + ">" +
+      '<b>Suits your app</b><span class="small muted">Picked for its kind of app, different from other apps</span></label>' +
+      VOICES.slice(0, FEATURED).map(card).join("") + "</div>" +
+      '<details class="more-voices"' + (more ? " open" : "") + '><summary class="small">More voices</summary><div class="voices">' + VOICES.slice(FEATURED).map(card).join("") + "</div></details>" +
+      '<div class="row look"><span class="small muted">Delivery</span><span class="seg">' + DELIVERY.map(function (d) {
+        return '<label title="' + esc(d[2]) + '"><input type="radio" name="v-delivery" value="' + d[0] + '"' + (deliveryOf() === d[0] ? " checked" : "") + "><span>" + d[1] + "</span></label>";
+      }).join("") + "</span></div>" +
       '<div class="field pace"><label for="v-speed">Pace</label><select id="v-speed">' +
       opt("1", "Natural", sc.voice.speed) + opt("1.1", "Brisk", sc.voice.speed) + opt("1.15", "Fast", sc.voice.speed) + "</select></div>";
+  }
+  function deliveryOf() { var sc = script(); return sc.voice.delivery || (styleOf() === "ugc" ? "conversational" : "polished"); }
+  /* The app's kind, as styles.py reads it */
+  function appKind() {
+    var b = brief(), text = [b.store_category, b.category, b.one_liner, b.name].join(" ");
+    return KINDS.filter(function (k) { return k[1].test(text); })[0] || ["general", null, ["features", "demo"], "warm"];
+  }
+  /* The template a set gets: the one picked, or on auto the app kind's favourite, swayed by the hooks' angles */
+  function styleOf() {
+    var sc = script();
+    return sc.template && sc.template !== "auto" ? sc.template : autoStyle();
+  }
+  function autoStyle() {
+    var sc = script();
+    if (sc.selfie) return "ugc";
+    var votes = {};
+    appKind()[2].forEach(function (t, i) { votes[t] = (votes[t] || 0) + 3 - i; });
+    selectedHooks().forEach(function (h) { var t = ANGLE_TEMPLATE[angleOf(h.category)]; if (t) votes[t] = (votes[t] || 0) + 1; });
+    return TEMPLATES.map(function (t) { return t[0]; }).reduce(function (a, b) { return (votes[b] || 0) > (votes[a] || 0) ? b : a; }, "demo");
+  }
+  /* A "Watch me" hook promises a person on camera: it needs the customer's own selfie clip */
+  function watchMe(text) { return /^\W*watch\s+me\b/i.test(String(text || "")); }
+  function needsSelfie() { var sc = script(); return !sc.selfie && selectedHooks().some(function (h) { return watchMe(h.text); }); }
+  function stylePanel() {
+    var sc = script(), cur = styleOf(), kind = appKind()[0], auto = autoStyle();
+    return '<p class="small muted">' + (sc.template === "auto" ? "Auto picks a style for " + (kind === "general" ? "your app" : "a " + kind + " app") + " and your hooks. " : "") +
+      "Every video in a set shares the style, so the test still compares only the hooks.</p>" +
+      '<div class="tpls"><button type="button" class="tpl' + (sc.template === "auto" ? " on" : "") + '" data-tpl="auto"><b>Auto</b><span class="small muted">Picks: ' +
+      esc(TEMPLATES.filter(function (t) { return t[0] === auto; })[0][1]) + "</span></button>" +
+      TEMPLATES.map(function (t) {
+        return '<button type="button" class="tpl' + (sc.template === t[0] ? " on" : "") + '" data-tpl="' + t[0] + '"><b>' + esc(t[1]) + '</b><span class="small muted">' + esc(t[2]) + "</span></button>";
+      }).join("") + "</div>" +
+      (cur === "compare" ? '<div class="field"><label for="st-before">The old way, struck out</label><input id="st-before" maxlength="60" value="' + esc(sc.before || "") +
+        '" placeholder="Leave empty and it\'s written for you, like: A spreadsheet you stopped updating"></div>' : "") +
+      (cur === "ugc" || needsSelfie() ? '<div class="field"><label>Your selfie clip (optional opener)</label>' +
+        (sc.selfie ? '<p class="small">Added: ' + esc(sc.selfie.name || "selfie clip") + ' <button class="btn small link" id="selfie-del" type="button">Remove</button></p>'
+                   : '<label class="btn small" for="selfie-up">Add a 3 to 5 second clip</label><input id="selfie-up" type="file" accept="video/mp4,video/quicktime" hidden>') +
+        '<p class="small muted">Film yourself reacting to or pointing at your phone. It opens each video, under your hook; its own sound isn\'t used. ' +
+        "Only real footage: the Studio never makes AI people.</p>" +
+        (needsSelfie() ? '<p class="small bad">A hook that starts "Watch me" needs this clip, or change the hook.</p>' : "") + "</div>" : "") +
+      '<div class="cols2"><div class="field"><label for="st-font">Font</label><select id="st-font">' + FONTS.map(function (f) { return opt(f[0], f[1], sc.font); }).join("") + "</select></div>" +
+      '<div class="field"><label for="st-music">Music</label><select id="st-music">' + MOODS.map(function (m) { return opt(m[0], m[1] + (m[0] === "auto" ? " (" + appKind()[3] + ")" : ""), sc.music); }).join("") + "</select></div></div>";
+  }
+  function addSelfie(file) {
+    var sc = script(), pid = S.project.id;
+    if (!file) return;
+    if (!/^video\/(mp4|quicktime)$/.test(file.type)) { toast("Use an MP4 or MOV clip."); return; }
+    if (file.size > MAX_BYTES) { toast("That clip is over 50 MB."); return; }
+    dims(file).then(function (d) {
+      if (d.d && d.d > MAX_SELFIE_S) throw new Error("Keep the clip to " + MAX_SELFIE_S + " seconds or less: 3 to 5 works best.");
+      var path = uid() + "/" + pid + "/selfie-" + rand() + "." + (file.type === "video/mp4" ? "mp4" : "mov");
+      toast("Uploading your clip…");
+      return upload(path, file).then(function () {
+        sc.selfie = { path: path, name: file.name.slice(0, 60) };
+        if (sc.template === "auto") sc.template = "ugc";
+        later({ script: sc }); renderPanel(); renderChips(); renderGo();
+        toast("Clip added");
+      });
+    }).catch(fail);
   }
   function lookPanel() {
     var th = script().theme;
@@ -1798,7 +1918,12 @@
     var acc = q("th-acc");
     if (acc && acc.value.toLowerCase() !== accent().toLowerCase()) sc.theme = Object.assign({}, sc.theme, { accent: acc.value, picked: true });
     var voice = root.querySelector('input[name="voice"]:checked');
-    if (voice) sc.voice = Object.assign({}, sc.voice, { id: voice.value });
+    if (voice && voice.value !== sc.voice.id) sc.voice = Object.assign({}, sc.voice, { id: voice.value, picked: voice.value !== "auto" });
+    var del = root.querySelector('input[name="v-delivery"]:checked');
+    if (del) sc.voice = Object.assign({}, sc.voice, { delivery: del.value });
+    if (q("st-font")) sc.font = q("st-font").value;
+    if (q("st-music")) sc.music = q("st-music").value;
+    if (q("st-before")) sc.before = q("st-before").value.trim();
     if (q("v-speed")) sc.voice = Object.assign({}, sc.voice, { speed: Number(q("v-speed").value) || 1.15 });
     later({ script: sc });
     renderChips(); renderGo(); drawPreview();
@@ -1846,7 +1971,8 @@
   function buildSpec() {
     var b = brief(), sc = script(), ic = icon(), used = {};
     var hooks = selectedHooks().map(function (h, i) {
-      return { id: "h" + (i + 1) + "-" + (slug(h.category) || "hook"), say: h.text, benefit: h.benefit || sc.benefit || sc.end_line || "", accent_from: accentFrom(h.text) };
+      return { id: "h" + (i + 1) + "-" + (slug(h.category) || "hook"), say: h.text, benefit: h.benefit || sc.benefit || sc.end_line || "", accent_from: accentFrom(h.text),
+               angle: angleOf(h.category) || undefined };
     });
     var body = sc.body.map(function (s, i) {
       used[s.screen] = 1;
@@ -1872,15 +1998,20 @@
     var cta = platformCta();
     return {
       brand: { name: b.name || S.project.name, spoken_name: b.spoken_name || "", icon: ic ? ic.id : null,
-               theme: { style: sc.theme.style, accent: accent(), bg: sc.theme.bg } },
+               font: sc.font && sc.font !== "auto" ? sc.font : undefined,
+               theme: { style: sc.theme.style, accent: accent(), bg: sc.theme.bg, picked: !!sc.theme.picked } },
+      template: sc.template && sc.template !== "auto" ? sc.template : "auto",
+      music: sc.music || "auto",
+      compare: sc.before ? { before: sc.before } : undefined,
+      selfie: sc.selfie && styleOf() === "ugc" ? sc.selfie.path : undefined,
       screens: screens, hooks: hooks, body: body,
       opening: { style: sc.opening.style || "hand", motion: "page", screens: opening },
       cta: { say: sc.cta_say || cta[0], button: sc.button || cta[1], lines: sc.end_line ? [sc.end_line] : [], headline: sc.headline || "" },
-      voice: { id: sc.voice.id, speed: Number(sc.voice.speed) || 1 },
+      voice: { id: sc.voice.id, speed: Number(sc.voice.speed) || 1, delivery: deliveryOf() },
       disclaimer: sc.disclaimer || "",
       effects: sc.effects !== false,
       sfx: sc.sfx === true,
-      brief: { one_liner: b.one_liner || "", comparison: b.comparison || "", category: b.category || category(b.one_liner || "") }
+      brief: { one_liner: b.one_liner || "", comparison: b.comparison || "", category: b.category || category(b.one_liner || ""), store_category: b.store_category || "" }
     };
   }
   /* What stops a render. A pack needs three to five different hooks, one per video, so the pack
@@ -1889,8 +2020,9 @@
     var r = readiness(), out = [], sel = selectedHooks(), more = MIN_HOOKS - sel.length;
     if (!r.app) out.push(["app", "Finish step 1: the name, what it does and two screenshots."]);
     if (!sel.length) out.push(["hooks", "Pick your hooks."]);
-    else if (kind === "pack" && more > 0) out.push(["hooks", "Pick " + more + " more hook" + (more === 1 ? "" : "s") + ". Each video opens with its own, so a pack compares at least three."]);
+    else if (kind === "pack" && more > 0) out.push(["hooks", "Pick " + more + " more hook" + (more === 1 ? "" : "s") + ". Each video opens with its own, so a set compares at least three."]);
     if (dupes(sel)) out.push(["hooks", "Two picked hooks say the same thing. Each video needs a different one."]);
+    if (needsSelfie()) out.push(["hooks", "A hook that starts \"Watch me\" needs your own selfie clip: add one under Style, or change the hook."]);
     if (!r.script) out.push(["script", "The script needs at least two lines, each with words and a screen."]);
     return out;
   }
@@ -1937,15 +2069,15 @@
       (flagged.length ? '<div class="banner warn small">' + flagged.length + " picked hook" + (flagged.length === 1 ? " won't" : "s won't") + " pass as written. Use the rewrite, or " +
         '<label class="check"><input type="checkbox" id="m-ack"' + (S.ack ? " checked" : "") + "> I've checked it's true</label></div>" : "") +
       '<div class="row"><button class="btn pri big" id="m-pack" type="button"' + (probs.length || !next ? " disabled" : "") + ">" +
-      (!next ? (paid() ? "No packs left this month" : "Sample made") : "Make " + (n >= MIN_HOOKS && !probs.length ? n + (next === "sample" ? " sample ads" : " ads") : "the ads")) + "</button>" +
+      (!next ? (paid() ? "No sets left this month" : "Sample made") : "Make " + (n >= MIN_HOOKS && !probs.length ? n + (next === "sample" ? " sample ads" : " ads") : "the ads")) + "</button>" +
       '<button class="btn" id="m-prev" type="button"' + (problems("preview").length ? " disabled" : "") + ">Check the frames first</button></div>" +
       '<p class="small muted note">' + (!next
-        ? (paid() ? 'You\'ve made this month\'s packs. <a href="#/subscribe">Buy one more</a> for $15.'
-                  : 'You\'ve made your sample pack. <a href="#/subscribe">Buy a pack</a> for $15, or subscribe from $30 a month, for packs without the watermark.')
-        : { plan: S.account.is_admin ? "" : "Uses 1 of the " + monthLeft() + " packs left this month. ",
-            pack: "Uses 1 of your " + S.account.paid_packs + " bought pack" + (S.account.paid_packs === 1 ? "" : "s") + ", without the watermark. ",
+        ? (paid() ? 'You\'ve made this month\'s sets. <a href="#/subscribe">Buy one more</a> for $15.'
+                  : 'You\'ve made your sample ads. <a href="#/subscribe">Buy a set</a> for $15, or subscribe from $30 a month, for ads without the watermark.')
+        : { plan: S.account.is_admin ? "" : "Uses 1 of the " + monthLeft() + " sets left this month. ",
+            pack: "Uses 1 of your " + S.account.paid_packs + " bought set" + (S.account.paid_packs === 1 ? "" : "s") + ", without the watermark. ",
             sample: "A watermarked sample: watch it and share it, then buy the clean files. " }[next] +
-          "About " + minutes(estimate("pack", Math.max(n, MIN_HOOKS), next === "sample")) + " once it starts. The frame check doesn't use a pack and takes seconds.") + "</p></div>";
+          "About " + minutes(estimate("pack", Math.max(n, MIN_HOOKS), next === "sample")) + " once it starts. The frame check doesn't use a set and takes seconds.") + "</p></div>";
     var a = document.getElementById("m-ack");
     if (a) a.onchange = function () { S.ack = a.checked; };
     var o = box.querySelector("[data-open]");
@@ -2044,8 +2176,10 @@
     S.pv = h ? h.id : null;
     PV.text = h ? h.text : "";
     root.querySelectorAll(".hook[data-card]").forEach(function (el) { el.classList.toggle("pv", el.getAttribute("data-card") === S.pv); });
-    if (cap) cap.textContent = h ? "The first second of the " + angleLabel(h.category).toLowerCase() + " video. The real one moves, with your voiceover."
-      : "Pick a hook to see it over your app's first screen.";
+    var laid = !S.project || ["showcase", "features"].indexOf(styleOf()) >= 0;  /* the preview draws their layout (and the try page has no style yet) */
+    if (cap) cap.textContent = !h ? "Pick a hook to see it over your app's first screen."
+      : laid ? "The first second of the " + angleLabel(h.category).toLowerCase() + " video. The real one moves, with your voiceover."
+      : "Your hook in your colours. The " + TEMPLATES.filter(function (t) { return t[0] === styleOf(); })[0][1] + " style lays it out its own way: check the frames to see it.";
     if (!document.getElementById("pv")) return;
     var a = S.try ? null : pvScreen(), key = S.try ? S.try.shots[0] : a && a.path, start = function () {
       cancelAnimationFrame(PV.raf);
@@ -2084,7 +2218,7 @@
     ["check", "Checking every ad", /^(Checking the ads|Recording .+ again|the quality check)/],
     ["render", "Rendering the videos", /^(Rendering video|video )/],
     ["mark", "Marking your sample", /^(Marking the sample|Uploading \d+ clean files)/],
-    ["upload", "Uploading your pack", /^Uploading \d+ files/]
+    ["upload", "Uploading your ads", /^Uploading \d+ files/]
   ];
   var PREVIEW_STAGES = [PACK_STAGES[0], PACK_STAGES[1], PACK_STAGES[2],
     ["frames", "Drawing the frames", /^(Drawing the review frames|preview )/], ["upload", "Uploading", /^Uploading/]];
@@ -2164,9 +2298,9 @@
   }
   function failedHtml(b, j) {
     var pack = !j || j.kind === "pack";
-    return '<div class="card flow"><h2>' + (pack ? "Your pack didn't finish" : "The preview didn't finish") + "</h2>" +
+    return '<div class="card flow"><h2>' + (pack ? "Your ads didn't finish" : "The preview didn't finish") + "</h2>" +
       '<p class="bad">' + esc(b.error || "Something went wrong while rendering.") + "</p>" +
-      (pack ? '<p class="small muted">It didn\'t use up your pack. Fix what it says, then make it again.</p>' : "") +
+      (pack ? '<p class="small muted">Nothing was used up. Fix what it says, then make them again.</p>' : "") +
       '<p><a class="btn pri" href="#/app/' + esc(S.project.id) + '/review">Back to review</a></p></div>';
   }
   function adAngle(ad) { var m = String(ad.id || "").match(/^h\d+-(.+)$/); return m ? angleLabel(m[1]) : ""; }
@@ -2200,20 +2334,20 @@
         : " data-render-" + attr + '="' + esc(base + "/" + rel) + '"';
     };
     return '<div class="card flow ready"><h2>' + (marked ? "Your sample ads are ready" : "Your ads are ready") + "</h2>" +
-      '<p class="muted">' + ads.length + " video" + (ads.length === 1 ? "" : "s") + ", each opening with a different hook. Play them, then download the pack and test them against each other.</p>" +
+      '<p class="muted">' + ads.length + " video" + (ads.length === 1 ? "" : "s") + ", each opening with a different hook. Play them, then download them and test them against each other.</p>" +
       (marked ? '<div class="banner sample">' + (waiting === "loading" ? "Getting the clean files…"
         : waiting === "failed" ? "The clean files didn't load. Reload the page to try again."
-        : "These are watermarked so you can watch them and share them with your team. Get this pack clean to run it." +
+        : "These are watermarked so you can watch them and share them with your team. Get this set clean to run it." +
           (b.result.clean ? '<div class="row unlock">' + (own
-            ? '<button class="btn pri" type="button" data-unlock="' + esc(b.id) + '">Use 1 of your packs to get it clean</button>'
+            ? '<button class="btn pri" type="button" data-unlock="' + esc(b.id) + '">Use 1 of your sets to get it clean</button>'
             : '<button class="btn pri" type="button" data-buy="' + esc(b.id) + '">Get it clean for $15</button>') +
             '<a class="btn" href="#/subscribe">Or subscribe from $30 a month</a></div><p class="small" id="unlock-msg" role="status"></p>' : "")) + "</div>" : "") +
-      (sample && links ? '<div class="banner small">' + (b.unlocked && !paid() ? "You bought this pack clean" : "You're subscribed") + ", so these are the clean files, without the watermark.</div>" : "") +
+      (sample && links ? '<div class="banner small">' + (b.unlocked && !paid() ? "You bought this set clean" : "You're subscribed") + ", so these are the clean files, without the watermark.</div>" : "") +
       (m.quality && m.quality.ran === false
-        ? '<div class="banner warn small">The quality check didn\'t run on this pack (' + esc(m.quality.reason) + "). Nothing was reviewed for zooms, headings, misread words or claims, so watch every video and check every claim yourself before you run them.</div>"
+        ? '<div class="banner warn small">The quality check didn\'t run on these ads (' + esc(m.quality.reason) + "). Nothing was reviewed for zooms, headings, misread words or claims, so watch every video and check every claim yourself before you run them.</div>"
         : "") +
       '<div class="row">' + dl(links ? c.zip : m.zip, marked ? "Download the sample (.zip)" : "Download everything (.zip)", "btn pri") +
-      '<a class="btn" href="#/app/' + esc(S.project.id) + '/review">Make another pack</a></div>' +
+      '<a class="btn" href="#/app/' + esc(S.project.id) + '/review">Make another set</a></div>' +
       '<div class="vids">' + ads.map(function (ad) {
         var f = ad.files, nc = ad.name_check;
         var cover = f.stills && f.stills["9x16"] ? media("poster", "images/" + f.stills["9x16"]) : "";
@@ -2231,17 +2365,17 @@
   }
   function previewHtml(b) {
     var strips = b.preview.manifest.strips || {}, base = b.preview.base;
-    return '<div class="card flow"><h2>Your preview frames</h2><p class="muted small">A frame from every scene of each video, from estimated timings. The pack records the voices and renders the full videos.</p>' +
+    return '<div class="card flow"><h2>Your preview frames</h2><p class="muted small">A frame from every scene of each video, from estimated timings. The full ads record the voices and renders the full videos.</p>' +
       '<div class="strips">' + Object.keys(strips).map(function (id) {
         return '<figure><img data-render="' + esc(base + "/" + strips[id]) + '" alt="Frames for ' + esc(id) + '"><figcaption class="small muted">' + esc(id) + "</figcaption></figure>";
       }).join("") + "</div>" +
-      '<div class="row"><button class="btn pri" id="p-pack" type="button">Looks right: make the pack</button>' +
+      '<div class="row"><button class="btn pri" id="p-pack" type="button">Looks right: make the ads</button>' +
       '<a class="btn" href="#/app/' + esc(S.project.id) + '/review">Change something</a></div></div>';
   }
   function earlierHtml(now) {
     var rest = S.batches.filter(function (b) { return b !== now && b.status !== "draft"; });
     if (!rest.length) return "";
-    var label = { queued: "Queued", running: "Rendering", preview_ready: "Preview", done: "Pack", failed: "Failed" };
+    var label = { queued: "Queued", running: "Rendering", preview_ready: "Preview", done: "Ads", failed: "Failed" };
     return '<details class="more earlier"' + (S.earlier ? " open" : "") + "><summary>Earlier renders (" + rest.length + ")</summary>" + rest.map(function (b) {
       var m = b.result && b.result.manifest;
       return '<div class="card batch"><div class="row"><b>' + esc(when(b.created_at)) + '</b><span class="pill ' + esc(b.status === "preview_ready" ? "done" : b.status) + '">' + esc(label[b.status] || b.status) + "</span>" +
@@ -2260,7 +2394,7 @@
       rpc("studio_unlock_batch", { p_batch: b.id }).then(function () {
         b.unlocked = true;
         return loadAccount();
-      }).then(function () { renderProject(); toast("This pack is clean now."); }).catch(function (e) { unlock.disabled = false; fail(e); });
+      }).then(function () { renderProject(); toast("These ads are clean now."); }).catch(function (e) { unlock.disabled = false; fail(e); });
     };
     var paths = [];
     root.querySelectorAll("[data-render],[data-render-video],[data-render-poster],[data-dl]").forEach(function (el) {

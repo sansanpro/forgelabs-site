@@ -3,16 +3,27 @@ on the timeline render.Cut keeps.
 
     showcase  the phone (or a hand holding it) swiping through the app under the hook, a heading
               typed over each scene, word-timed captions on a pill, zooms that go in and back out
+    demo      a fast-cut demo: the hook flashes through the app's screens, hard cuts, punch-ins
+              that snap to what each line names, words that pop in as they're said
+    problem   problem, then the fix: the hook alone on a plain background, the brand colour wiping
+              in with the app, a tick by each thing it does
+    compare   before and after: the old way struck out beside the app under the hook, then the
+              app's side takes over the frame
+    features  top features, numbered: a big number and title for each beat, phones sliding in
+              one after another
+    ugc       made like a creator's video: a hand holding the phone over a recording, moving as
+              hands do, outlined captions, the customer's own selfie clip as the opener if given
 
 Every template keeps the rules in render.py's docstring; tests/test_render_checks.py renders each
 one and checks them frame by frame.
 """
 import math
 
-from PIL import Image, ImageDraw
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
 
-from .render import (CAP_TOP, CAP_W, H, PHONE_W, SAFE_B, SAFE_T, SAFE_X, VIEW_B, W, F, background, clamp, cursor,
-                     ease, fit_scale, fit_size, put, shown, smooth, sprite, typed_span, wrap, zoomed)
+from .render import (CAP_TOP, CAP_W, H, PHONE_W, SAFE_B, SAFE_T, SAFE_X, VIEW_B, W, F, Recording, background, clamp,
+                     cursor, ease, fit_scale, fit_size, put, shown, smooth, sprite, typed_span, wrap, zoomed)
 
 
 class Template:
@@ -20,6 +31,7 @@ class Template:
     caption = 'pill'            # pill | word | tiktok | bar: see draw_caption
     cap_size, cap_width, cap_weight = 48, CAP_W, 700
     lead = 1.0                  # how much of the transition into a scene comes before its first word
+    heads = True                # whether body scenes show their headings
 
     def __init__(self, ad):
         self.ad, self.job, self.th = ad, ad.job, ad.theme
@@ -185,7 +197,7 @@ class Template:
             x += f.getlength(w + ' ')
         return ((W - total) / 2, y, (W + total) / 2, y + asc + desc + 8)
 
-    def end_card(self, fr, s, t, bg_colors=None):
+    def end_card(self, fr, s, t, bg_colors=None, button=None):
         """The original end card: the icon, the name, a line or two, the button, any disclaimer."""
         ad, th, job = self.ad, self.th, self.job
         text_c, line_c = bg_colors or (th['text'], th['accent'])
@@ -195,6 +207,10 @@ class Template:
         y = 372
         if icon:
             y = 282
+            if bg_colors:  # on a coloured card the icon could vanish into it: a light tile behind it
+                tile = Image.new('RGBA', (194, 194), (0, 0, 0, 0))
+                ImageDraw.Draw(tile).rounded_rectangle((0, 0, 193, 193), 46, fill=(255, 255, 255, 235))
+                put(fr, tile, (W - 194) / 2, y - 12 + (1 - p) * 26, p)
             put(fr, icon, (W - icon.width) / 2, y + (1 - p) * 26, p)
             y += icon.height + 30
         title = fit_size(job.name, 108 if not icon else 96, W - 2 * SAFE_X, 800, family=fam)
@@ -205,7 +221,7 @@ class Template:
             im = sprite(txt, size, col, wg, fam)
             put(fr, im, (W - im.width) / 2, y + (1 - p) * 26, p)
             y += int(size * 1.34)
-        self.button(fr, s, t, max(760, y + 40))
+        self.button(fr, s, t, max(760, y + 40), *(button or ()))
         if job.disclaimer:
             q = ease((t - s['t0'] - .25) / .4)
             d = sprite(job.disclaimer, fit_size(job.disclaimer, 34, W - 2 * SAFE_X, 500, family=self.body_font), text_c, 500, self.body_font)
@@ -341,7 +357,444 @@ def page(a, b, q):
         return ('page', a[1], b[1], q, a[2])
     return ('page', a[1], b[1], q)
 
-TEMPLATES = {'showcase': Showcase}
+# ---------- shared drawing for the templates below ----------
+def gradient(size, c1, c2, glow=None):
+    """A diagonal two-colour background, with a soft glow of `glow` towards the top right."""
+    w, h = size
+    g = np.clip(.35 * np.linspace(0, 1, w)[None, :] + .65 * np.linspace(0, 1, h)[:, None], 0, 1)[..., None]
+    im = Image.fromarray((np.array(c1, float) * (1 - g) + np.array(c2, float) * g).astype(np.uint8), 'RGB')
+    if glow:
+        m = Image.new('L', size, 0)
+        ImageDraw.Draw(m).ellipse((w * .35, -h * .25, w * 1.35, h * .45), fill=150)
+        im.paste(Image.new('RGB', size, glow), (0, 0), m.filter(ImageFilter.GaussianBlur(160)))
+    return im
+
+
+def check_mark(fr, cx, cy, r, fill, ink):
+    d = ImageDraw.Draw(fr)
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=fill)
+    w = max(3, int(r * .28))
+    d.line((cx - r * .45, cy + r * .02, cx - r * .12, cy + r * .36, cx + r * .48, cy - r * .32), fill=ink, width=w, joint='curve')
+
+
+def cross_mark(fr, cx, cy, r, fill, ink):
+    d = ImageDraw.Draw(fr)
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=fill)
+    w, k = max(3, int(r * .26)), r * .38
+    d.line((cx - k, cy - k, cx + k, cy + k), fill=ink, width=w)
+    d.line((cx - k, cy + k, cx + k, cy - k), fill=ink, width=w)
+
+
+def label(fr, text, x, y, size, color, family, bg=None, o=1.0, center=False):
+    """A short label in capitals, on a pill when bg is given. Returns its width."""
+    im = sprite(text.upper(), size, color, 800, family)
+    pad = int(size * .7) if bg else 0
+    w = im.width + 2 * pad
+    if center:
+        x = (W - w) / 2
+    if bg:
+        pill = Image.new('RGBA', (int(w), int(size * 1.9)), (0, 0, 0, 0))
+        ImageDraw.Draw(pill).rounded_rectangle((0, 0, pill.width - 1, pill.height - 1), pill.height // 2, fill=tuple(bg) + (255,))
+        put(fr, pill, x, y, o)
+    put(fr, im, x + pad, y + (size * 1.9 - im.height) / 2 + 2 if bg else y, o)
+    return w
+
+
+def wobble(t, seed=0.0):
+    """Smooth, irregular movement in -1..1, like a hand that isn't quite still."""
+    return (math.sin(t * 1.7 + seed) * .6 + math.sin(t * 3.1 + seed * 2.3) * .3 + math.sin(t * 5.3 + seed * .7) * .1)
+
+
+class Demo(Template):
+    """A fast-cut demo: hard cuts on every line, punch-ins that snap to what the line names, words
+    that pop in as they're said, no slow zooms. The hook flashes through the app's screens."""
+    key = 'demo'
+    caption, cap_size, cap_weight, cap_width = 'word', 64, 800, 900
+    lead = 0.0
+    heads = False  # the words on screen are the line itself
+    TOP = 196
+
+    def xf(self, j):
+        return 0  # hard cuts
+
+    def make_bg(self, name):
+        th = self.th
+        if name == 'end':
+            return gradient((W, H), th['accent'], th['accent2'])
+        return gradient((W, H), th['bg'], th['bg2'], th['glow'])
+
+    def base(self, s):
+        return self.bg('end' if s['kind'] == 'outro' else 'main')
+
+    def hook(self, fr, s, t, text=True):
+        ad = self.ad
+        first = self.first_body()
+        shots = [ad.poster(k, first) if k == first['screen'] else ad.poster(k) for k in ad.opening['screens']]
+        # Cuts every 0.4 s through the screens, landing on the first scene's screen as the hook ends
+        n = len(shots)
+        step = max(.35, min(.6, s['t1'] / max(1, n)))
+        i = min(n - 1, int(t / step))
+        cut = t - i * step
+        z = 1.0 + .07 * (1 - clamp(cut / .14))  # each cut lands with a small punch
+        sc0 = fit_scale('phone', self.TOP, VIEW_B)
+        ad.device(fr, shots[i], 'phone', self.TOP, sc0, z=z, clip=(0, VIEW_B))
+        if text:
+            lines, size = self.hook_words(s, 76, W - 2 * SAFE_X, 3, weight=800)
+            self.hook_text(fr, s, t, SAFE_X, CAP_TOP, size, lines, reveal='rise', weight=800, center=True, lh=1.08)
+
+    def body(self, fr, s, t, text=True):
+        ad = self.ad
+        t0 = s['t0']
+        z, focus = ad.zoom_for(s, t, 1.38, snap=True)
+        z *= 1.0 + .06 * (1 - clamp((t - t0) / .13))  # the cut lands with a punch
+        sc0 = fit_scale('phone', self.TOP, VIEW_B)
+        p = ad.device(fr, ad.view(s, t), 'phone', self.TOP, sc0, z=z, focus=focus, clip=(0, VIEW_B))
+        ad.tap_fx(fr, s, t, p)
+        if text:
+            ad.caption(fr, t, s)
+
+    def outro(self, fr, s, t, text=True):
+        th = self.th
+        self.end_card(fr, s, t, bg_colors=(th['on'], th['on']), button=(th['on'], th['accent']))
+
+    def first_body(self):
+        return next(x for x in self.ad.scenes if x['kind'] == 'body')
+
+
+class Problem(Template):
+    """Problem, then the fix: the hook on a plain background with nothing else on screen, then the
+    brand colour wipes in with the app solving it, a tick by each thing it does."""
+    key = 'problem'
+    caption, cap_size, cap_weight = 'bar', 46, 700
+    TOP = SAFE_T + 112
+
+    def xf(self, j):
+        return .5 if j == 1 else .25
+
+    def make_bg(self, name):
+        th = self.th
+        if name == 'plain':
+            return Image.new('RGB', (W, H), (246, 244, 240) if th['style'] == 'dark' else (24, 24, 27))
+        return gradient((W, H), th['bg'], th['bg2'], th['glow'])
+
+    def base(self, s):
+        return self.bg('plain' if s['kind'] == 'hook' else 'main')
+
+    def mix(self, o, fr, k, i):
+        if i != 1:
+            return Image.blend(o, fr, k)
+        # The fix arrives: a circle in the brand colour grows from the middle of the screen
+        r = 1150 * ease(k)
+        m = Image.new('L', (W, H), 0)
+        ImageDraw.Draw(m).ellipse((W / 2 - r, H * .45 - r, W / 2 + r, H * .45 + r), fill=255)
+        out = o.copy()
+        out.paste(fr, (0, 0), m)
+        if 0 < k < 1:
+            ring = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+            ImageDraw.Draw(ring).ellipse((W / 2 - r, H * .45 - r, W / 2 + r, H * .45 + r), outline=self.th['accent'] + (255,), width=14)
+            out.paste(ring, (0, 0), ring)
+        return out
+
+    def hook(self, fr, s, t, text=True):
+        th = self.th
+        ink = (28, 26, 30) if th['style'] == 'dark' else (240, 238, 234)
+        soft = (120, 116, 112) if th['style'] == 'dark' else (150, 146, 142)
+        if not text:
+            return
+        label(fr, 'Sound familiar?', SAFE_X, SAFE_T, 34, soft, self.body_font)
+        lines, size = self.hook_words(s, 92, W - 2 * SAFE_X, 5, weight=800)
+        top = SAFE_T + (SAFE_B - SAFE_T - len(lines) * size * 1.12) / 2
+        bottom = self.hook_text(fr, s, t, SAFE_X, top, size, lines, reveal='rise', weight=800, colors=(ink, ink), lh=1.12)
+        # A scribble under the hook once it's all been said
+        last = self.ad.words[s['b'] - 1]
+        q = ease((t - last['e']) / .35)
+        if q > 0:
+            d = ImageDraw.Draw(fr)
+            x1 = SAFE_X + (W - 2 * SAFE_X) * .55 * q
+            d.line((SAFE_X, bottom + 6, x1, bottom - 2), fill=(214, 64, 52), width=10)
+
+    def body(self, fr, s, t, text=True):
+        ad, th = self.ad, self.th
+        head = s.get('head') or ''
+        if text and head:
+            pop = ease((t - s['t0'] - s['xf_in'] * .6) / .3)
+            if pop > 0:
+                check_mark(fr, SAFE_X + 30, SAFE_T + 40, 30 * (.6 + .4 * pop), th['accent'], th['on'])
+            ad.heading(fr, s, t, SAFE_X + 80, SAFE_T + 2, 64 if len(head) < 24 else 54, th['text'], caret=th['accent'])
+        sc0 = fit_scale('phone', self.TOP, VIEW_B)
+        z, focus = ad.zoom_for(s, t, 1.22)
+        rise = ease((t - s['t0']) / max(.25, s['xf_in']))
+        p = ad.device(fr, ad.view(s, t), 'phone', self.TOP + (1 - rise) * 50, sc0, z=z, focus=focus,
+                      clip=(self.TOP - 16, VIEW_B) if z > 1.001 else (0, H))
+        ad.tap_fx(fr, s, t, p)
+        if text:
+            ad.caption(fr, t, s)
+
+    def outro(self, fr, s, t, text=True):
+        th = self.th
+        q = ease((t - s['t0']) / .4)
+        label(fr, 'Fixed', 0, 196, 34, th['on'], self.body_font, bg=th['accent'], o=q, center=True)
+        self.end_card(fr, s, t)
+
+
+class Compare(Template):
+    """Before and after: the hook over a split screen, the old way struck out on one side and the
+    app on the other; then the app's side takes over the frame for the rest of the ad."""
+    key = 'compare'
+    caption, cap_size, cap_weight = 'pill', 46, 700
+    heads = False
+    TOP = SAFE_T + 96
+
+    def xf(self, j):
+        return .5 if j == 1 else .25
+
+    def make_bg(self, name):
+        th = self.th
+        main = gradient((W, H), th['bg'], th['bg2'], th['glow'])
+        if name == 'split':
+            grey = Image.new('RGB', (W // 2, H), tuple(int(v * .5 + 40) for v in (sum(th['bg']) // 3,) * 3))
+            main.paste(grey, (0, 0))
+        return main
+
+    def base(self, s):
+        return self.bg('split' if s['kind'] == 'hook' else 'main')
+
+    def mix(self, o, fr, k, i):
+        if i != 1:
+            return Image.blend(o, fr, k)
+        # The app's half takes over: the line between them slides to the left edge
+        x = int(W / 2 * (1 - ease(k)))
+        out = fr.copy()
+        out.paste(o.crop((0, 0, x, H)), (0, 0))
+        if x > 0:
+            ImageDraw.Draw(out).rectangle((x - 3, 0, x + 3, H), fill=self.th['accent'])
+        return out
+
+    def before_line(self):
+        return (self.job.compare or {}).get('before') or 'Doing it the hard way'
+
+    def hook(self, fr, s, t, text=True):
+        ad, th = self.ad, self.th
+        first = next(x for x in ad.scenes if x['kind'] == 'body')
+        sc0 = fit_scale('phone', self.TOP + 40, VIEW_B) * .86
+        rise = ease((t - .05) / .5)
+        ad.device(fr, ad.poster(first['screen'], first), 'phone', self.TOP + 40 + (1 - rise) * 80, sc0, cx=W * .75)
+        ImageDraw.Draw(fr).rectangle((W / 2 - 3, 0, W / 2 + 3, H), fill=th['accent'])
+        if not text:
+            return
+        grey_ink = (232, 230, 228)
+        label(fr, 'Before', SAFE_X, SAFE_T, 34, grey_ink, self.body_font)
+        label(fr, 'After', W / 2 + 40, SAFE_T, 34, th['on'], self.body_font, bg=th['accent'])
+        words = self.before_line().split()
+        lines = wrap(words, 54, W / 2 - SAFE_X - 30, 700, None, self.head_font)[:5]
+        y = SAFE_T + 140
+        for line in lines:
+            put(fr, sprite(' '.join(line), 54, grey_ink, 700, self.head_font), SAFE_X, y)
+            y += 66
+        cross_mark(fr, SAFE_X + 34, y + 50, 34, (214, 64, 52), (255, 255, 255))
+        # The old way gets struck out as the hook is said
+        q = ease((t - .3) / 1.2)
+        d = ImageDraw.Draw(fr)
+        yy = SAFE_T + 140 + 33
+        for line in lines:
+            lw = F(54, 700, self.head_font).getlength(' '.join(line))
+            d.line((SAFE_X - 6, yy, SAFE_X - 6 + (lw + 12) * q, yy), fill=(214, 64, 52), width=7)
+            yy += 66
+        hl, size = self.hook_words(s, 64, W - 2 * SAFE_X, 3, weight=800)
+        self.hook_text(fr, s, t, SAFE_X, CAP_TOP, size, hl, reveal='rise', weight=800, center=True, lh=1.1)
+
+    def body(self, fr, s, t, text=True):
+        ad, th = self.ad, self.th
+        if text:
+            label(fr, f'With {self.job.name}', 0, SAFE_T, 32, th['on'], self.body_font, bg=th['accent'], center=True)
+        sc0 = fit_scale('phone', self.TOP, VIEW_B)
+        z, focus = ad.zoom_for(s, t, 1.25)
+        p = ad.device(fr, ad.view(s, t), 'phone', self.TOP, sc0, z=z, focus=focus, clip=(self.TOP - 12, VIEW_B) if z > 1.001 else (0, H))
+        ad.tap_fx(fr, s, t, p)
+        if text:
+            ad.caption(fr, t, s)
+
+    def outro(self, fr, s, t, text=True):
+        th, job = self.th, self.job
+        q = ease((t - s['t0']) / .45)
+        y, pw, ph = 300, 450, 250
+        for x, fill in ((SAFE_X, (70, 70, 76)), (W - SAFE_X - pw, th['accent'])):
+            panel = Image.new('RGBA', (pw, ph), (0, 0, 0, 0))
+            ImageDraw.Draw(panel).rounded_rectangle((0, 0, pw - 1, ph - 1), 36, fill=tuple(fill) + (255,))
+            put(fr, panel, x, y, q)
+        if q > .5:
+            cross_mark(fr, SAFE_X + 56, y + 56, 26, (214, 64, 52), (255, 255, 255))
+            check_mark(fr, W - SAFE_X - pw + 56, y + 56, 26, th['on'], th['accent'])
+            yy = y + 104
+            for line in wrap(self.before_line().split(), 32, pw - 48, 600, None, self.body_font)[:3]:
+                put(fr, sprite(' '.join(line), 32, (225, 225, 228), 600, self.body_font), SAFE_X + 24, yy)
+                yy += 40
+            put(fr, sprite(job.name, fit_size(job.name, 48, pw - 48, 800, family=self.head_font), th['on'], 800, self.head_font),
+                W - SAFE_X - pw + 24, y + 110)
+        title = fit_size(job.name, 96, W - 2 * SAFE_X, 800, family=self.head_font)
+        im = sprite(job.name, title, th['text'], 800, self.head_font)
+        put(fr, im, (W - im.width) / 2, 580 + (1 - q) * 20, q)
+        self.button(fr, s, t, 760)
+
+
+class Features(Template):
+    """Top features, numbered: each scene is one beat with a big number and its title, the phones
+    sliding in one after another like a carousel."""
+    key = 'features'
+    caption, cap_size, cap_weight = 'pill', 44, 700
+    TOP = 214
+
+    def xf(self, j):
+        s = self.ad.scenes[j]
+        return .4 if s['kind'] == 'body' and s['index'] > 0 else .3
+
+    def make_bg(self, name):
+        th = self.th
+        return gradient((W, H), th['bg'], th['bg2'], th['glow'])
+
+    def base(self, s):
+        return self.bg('main')
+
+    def mix(self, o, fr, k, i):
+        s = self.ad.scenes[i]
+        if s['kind'] == 'body' and s['index'] > 0:  # the next feature pushes the last one off to the left
+            out = Image.new('RGB', (W, H))
+            out.paste(o, (int(-W * k), 0))
+            out.paste(fr, (int(W * (1 - k)), 0))
+            return out
+        return Image.blend(o, fr, k)
+
+    def hook(self, fr, s, t, text=True):
+        ad, th = self.ad, self.th
+        lines, size = self.hook_words(s, 88, W - 2 * SAFE_X, 3)
+        top = SAFE_T + len(lines) * int(size * 1.14) + 50
+        first = next(x for x in ad.scenes if x['kind'] == 'body')
+        rise = ease((t - .05) / .55)
+        ad.device(fr, ad.poster(first['screen'], first), 'phone', top + (1 - rise) * 140, 600 / PHONE_W)
+        if text:
+            self.hook_text(fr, s, t, SAFE_X, SAFE_T, size, lines)
+
+    def body(self, fr, s, t, text=True):
+        ad, th = self.ad, self.th
+        n = s['index'] + 1
+        sc0 = fit_scale('phone', self.TOP, VIEW_B)
+        z, focus = ad.zoom_for(s, t, 1.22)
+        p = ad.device(fr, ad.view(s, t), 'phone', self.TOP, sc0, z=z, focus=focus, clip=(0, VIEW_B))
+        ad.tap_fx(fr, s, t, p)
+        if not text:
+            return
+        # The beat's number and title, in the lower third, then the spoken line under them
+        num = sprite(str(n), 132, th['accent'], 800, self.head_font)
+        put(fr, num, SAFE_X - 6, CAP_TOP - 40)
+        head = s.get('head') or ''
+        if head:
+            ad.heading(fr, s, t, SAFE_X + num.width + 10, CAP_TOP - 4, 52 if len(head) < 22 else 44, th['text'])
+        ad.caption(fr, t, s, y=CAP_TOP + 92)
+        # One dot per feature, the current one filled
+        total = len([x for x in ad.scenes if x['kind'] == 'body'])
+        d = ImageDraw.Draw(fr)
+        x0 = W - SAFE_X - total * 30
+        for k in range(total):
+            c = th['accent'] if k == s['index'] else th['muted']
+            d.ellipse((x0 + k * 30, CAP_TOP + 30, x0 + k * 30 + 16, CAP_TOP + 46), fill=c)
+
+    def outro(self, fr, s, t, text=True):
+        ad, th, job = self.ad, self.th, self.job
+        q = ease((t - s['t0']) / .45)
+        heads = [x.get('head') for x in ad.scenes if x['kind'] == 'body' and x.get('head')][:4]
+        y = 300
+        for k, h in enumerate(heads, 1):
+            put(fr, sprite(str(k), 52, th['accent'], 800, self.head_font), SAFE_X + 20, y + (1 - q) * 20, q)
+            put(fr, sprite(h, fit_size(h, 44, W - 2 * SAFE_X - 100, 600, family=self.body_font), th['text'], 600, self.body_font),
+                SAFE_X + 90, y + 8 + (1 - q) * 20, q)
+            y += 76
+        title = fit_size(job.name, 92, W - 2 * SAFE_X, 800, family=self.head_font)
+        im = sprite(job.name, title, th['text'], 800, self.head_font)
+        put(fr, im, (W - im.width) / 2, y + 40, q)
+        self.button(fr, s, t, max(760, y + 190))
+
+
+class UGC(Template):
+    """Made like a creator's video: a hand holding the phone over a real screen recording, moving
+    slightly as hands do, plain captions with an outline, hard cuts, and the customer's own selfie
+    clip as the opener when there is one. No AI people: real screens, a real hand photo."""
+    key = 'ugc'
+    caption, cap_size, cap_weight = 'tiktok', 58, 800
+    lead = 0.0
+    heads = False
+    TOP = 150
+
+    def xf(self, j):
+        return 0
+
+    def make_bg(self, name):
+        th = self.th
+        return gradient((W, H), th['bg'], th['bg2'], th['glow'])
+
+    def base(self, s):
+        return self.bg('main')
+
+    def selfie_frame(self, t):
+        """The customer's selfie clip at t, filling the frame (its sound isn't used)."""
+        S = self.ad.S
+        if 'selfie' not in S.readers:
+            S.readers['selfie'] = Recording(self.job.selfie, W, H)  # closed with the screens
+        return S.readers['selfie'].frame(t)
+
+    def held(self, fr, view, t, s=None):
+        ad = self.ad
+        sc0 = fit_scale('hand', self.TOP, VIEW_B - 14)
+        z, focus = ad.zoom_for(s, t, 1.2) if s else (1.0, (.5, .5))
+        return ad.device(fr, view, 'hand', self.TOP + wobble(t, 1) * 7, sc0, cx=W / 2 + wobble(t, 2) * 8, rot=wobble(t, 3) * 1.4,
+                         z=z, focus=focus, clip=(0, VIEW_B) if z > 1.001 else (0, H))
+
+    def hook(self, fr, s, t, text=True):
+        ad = self.ad
+        if self.job.selfie:
+            fr.paste(self.selfie_frame(t), (0, 0))
+        else:
+            first = next(x for x in ad.scenes if x['kind'] == 'body')
+            self.held(fr, ad.poster(first['screen'], first), t)
+        if text:
+            lines, size = self.hook_words(s, 62, W - 2 * SAFE_X, 3, family=self.body_font, weight=800)
+            ln = None
+            for a, b in self.hook_lines(s, lines):
+                if ad.words[a]['s'] - .05 <= t:
+                    ln = (a, b)
+            if ln:
+                self.draw_caption(fr, t, s, ln, CAP_TOP, 'tiktok')
+
+    def hook_lines(self, s, lines):
+        out, i = [], s['a']
+        for line in lines:
+            out.append((i, i + len(line)))
+            i += len(line)
+        return out
+
+    def body(self, fr, s, t, text=True):
+        ad = self.ad
+        p = self.held(fr, ad.view(s, t), t, s)
+        ad.tap_fx(fr, s, t, p)
+        if text:
+            ad.caption(fr, t, s)
+
+    def outro(self, fr, s, t, text=True):
+        th, job = self.th, self.job
+        q = ease((t - s['t0']) / .4)
+        icon = self.ad.S.icon(job.icon, 200)
+        y = 420
+        if icon:
+            put(fr, icon, (W - icon.width) / 2, y + (1 - q) * 20, q)
+            y += 240
+        line = f'Get {job.name}'
+        im = sprite(line, fit_size(line, 96, W - 2 * SAFE_X, 800, family=self.body_font), (255, 255, 255), 800, self.body_font,
+                    stroke=6)
+        put(fr, im, (W - im.width) / 2, y + (1 - q) * 20, q)
+        self.button(fr, s, t, y + 190, fill=(255, 255, 255), label_c=(20, 20, 24))
+
+
+TEMPLATES = {'showcase': Showcase, 'demo': Demo, 'problem': Problem, 'compare': Compare, 'features': Features, 'ugc': UGC}
+
 
 
 def make(key, ad):

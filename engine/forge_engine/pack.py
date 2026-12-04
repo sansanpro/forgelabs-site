@@ -59,7 +59,7 @@ def ad_copy(job, items):
     return '\n'.join(l for l in out if l is not None) + '\n'
 
 
-TEST_PLAN = """How to test this pack
+TEST_PLAN = """How to test these ads
 =====================
 
 These ads share one body and one call to action. Only the first line, the hook, changes, so
@@ -88,7 +88,7 @@ is true today, and check your platform's policies for your app's category.
 ONE_AD_PLAN = """How to run this ad
 ==================
 
-This pack has one hook, so it can't tell you which hook works best on its own. It gives you a
+This set has one hook, so it can't tell you which hook works best on its own. It gives you a
 baseline for {name}: the number every later hook has to beat.
 
 1. Run the video in one ad set (or campaign) with broad targeting and a budget you can keep
@@ -99,7 +99,7 @@ baseline for {name}: the number every later hook has to beat.
 4. After about 1,000 impressions, note the link click-through rate (link clicks /
    impressions) and cost per link click. Then check installs or sign-ups in App Store
    Connect, Google Play Console or your analytics: that's the real goal.
-5. Next time, make a pack with three to five hooks. They share this ad's body, so the test
+5. Next time, make a set with three to five hooks. They share this ad's body, so the test
    compares only the hooks, and this ad's numbers are the bar to clear.
 
 Specs: 1080x1920 (9:16) H.264 video with burned-in captions; 4:5 (1080x1350) and 9:16 images.
@@ -188,7 +188,7 @@ def check_quality(job, voices, S, workdir, log=print):
 def quality_text(q):
     if not q.get('ran', True):
         return ('Quality check\n=============\n\n'
-                f"The quality check didn't run on this pack: {q['reason']}.\n\n"
+                f"The quality check didn't run on these ads: {q['reason']}.\n\n"
                 'Nothing was reviewed for zooms, headings, misread words or claims. Watch every video\n'
                 'once with sound on and once with it off, and check every claim yourself, before you\n'
                 'run the ads.\n')
@@ -290,7 +290,7 @@ def make_pack(job, out, hooks=None, log=print, workdir=None, ai=True):
         manifest['music'] = sound
     with open(os.path.join(out, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=2)
-    zname = f'{slug(job.name)}-ad-pack.zip'
+    zname = f'{slug(job.name)}-ads.zip'
     with zipfile.ZipFile(os.path.join(out, zname), 'w', zipfile.ZIP_DEFLATED) as z:
         for root, _, names in os.walk(out):
             for n in names:

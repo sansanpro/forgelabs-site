@@ -349,6 +349,24 @@ watermarked sample, then pay for the clean file. README.md, "Plans and limits", 
 - **Email from the worker:** add `SMTP_USER`, `SMTP_PASSWORD` (a Google Workspace app password for
   noreply@forgelaboratory.net) and `ALERT_EMAIL` to the PC's `.env.local`, then restart the task.
 - **Third-party terms:** ElevenLabs' commercial terms and the licence of the Canva hand photo.
+- **The hand photo is AI-generated** (Canva, `engine/assets/hand-phone.png`). The product promise is
+  "real app screens, no AI actors". The hand is no actor, but if the promise should cover any
+  AI-made body part, replace it with a licensed stock photo or one taken for us
+  (`engine/tools/make_hand_asset.py` cuts a green-screen photo into the asset). The showcase and
+  creator-style templates use it.
+- **Ad templates and fit (2026-12-04, pull requests 1 and 2):** the render bugs are fixed and tested
+  (`engine/tests/test_render_checks.py`). There are five templates plus creator style, with colours
+  from the icon, a font, voice and music that suit the category, a director that rings or taps what
+  each line names, recordings cut to the lines, and copy from the store listing and its top reviews.
+  "Watch me" hooks need the customer's selfie clip. Customers see "set" or "ads", never "pack".
+  To go live: merge, restart the worker, redeploy `studio-store` and `studio-ai`, and rerun
+  `stripe-setup.mjs` once the live key is in, so the products are called sets.
+- **The Studio's first-second preview** draws only the showcase and features layouts. For the other
+  templates its caption says the style lays the hook out its own way, and "Check the frames first"
+  shows the real layout. Drawing each template in the browser would duplicate the engine.
+- **The Anthropic key in this checkout's `.env.local` is rejected** (401, "invalid x-api-key", on
+  2026-12-04). The worker PC has its own `.env.local`, so live renders are unaffected. Local
+  renders here run without the director and the quality check until it's replaced.
 
 ## MVP build order
 

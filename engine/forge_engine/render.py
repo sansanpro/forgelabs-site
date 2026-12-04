@@ -877,7 +877,7 @@ class Cut:
         if s.get('motion') == 'zoom' and s.get('zoom') and not self.S.is_video(s['screen']):
             z = s['zoom']
             a, b = (z[1], z[3]) if len(z) == 4 else (z[0], z[1])
-            target = max(1.3, min(2.1, .75 / max(.12, b - a)))
+            target = max(1.3, min(1.85, .75 / max(.12, b - a)))
             q = smooth((t - s['t0'] - .05) / .6) if not snap else (1.0 if t - s['t0'] > .5 else 0.0)
             return 1 + (target - 1) * q, (.5, (a + b) / 2)
         tap = s.get('tap')

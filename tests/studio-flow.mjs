@@ -253,13 +253,21 @@ await page.fill('#h-text', 'its like DUOLINGO but for your habits!');
 await page.click('#h-add');
 await page.waitForFunction(() => /already have that hook/.test(document.getElementById('toast').textContent));
 await page.click('[data-panel=voice]');
-await page.click('.voice:nth-child(2)');
+await page.click('.voice:has(input[value="Xb7hH8MSUJpSbSDYk0k2"])');  // Alice
 await page.click('[data-panel=end]');
 await page.fill('#sc-line', 'Build habits that stick.');
 await page.click('#adv summary');
 await page.selectOption('[data-s="2"][data-f="move"]', 'zoom:bottom');
 await page.waitForTimeout(900);
 await shot('05-review-panels');
+// The style: auto and six templates; the picks reach the spec
+await page.click('[data-panel=style]');
+const tpls = await page.$$eval('.tpl', els => els.length);
+if (tpls !== 7) errors.push('the style panel should offer auto and six templates, got ' + tpls);
+await page.click('.tpl[data-tpl="features"]');
+await page.selectOption('#st-music', 'calm');
+await page.waitForTimeout(400);
+await shot('05b-style');
 
 // Frames first (free), then the pack from the preview screen
 await page.waitForSelector('#m-prev:not([disabled])');
@@ -282,8 +290,8 @@ if (!job2.watermark || !/Marking your sample/.test(await page.textContent('.stag
 job2.status = 'done'; batch.status = 'done';
 const packBase = USER.id + '/' + batch.id + '/' + job2.id, sampleManifest = JSON.parse(readFileSync(ROOT + '/engine/tests/out/fixture-pack/manifest.json', 'utf8'));
 batch.result = { base: packBase, files: [], manifest: sampleManifest,
-  clean: { bucket: 'studio-clean', base: packBase, zip: 'habitly-ad-pack.zip',
-           files: ['habitly-ad-pack.zip', ...sampleManifest.ads.map(a => 'videos/' + a.files.video)] } };
+  clean: { bucket: 'studio-clean', base: packBase, zip: 'habitly-ads.zip',
+           files: ['habitly-ads.zip', ...sampleManifest.ads.map(a => 'videos/' + a.files.video)] } };
 await page.waitForSelector('.ready video', { timeout: 15000 });
 await page.waitForTimeout(1500);
 await shot('08-sample');
@@ -294,7 +302,7 @@ if (!/Download the sample/.test(await page.textContent('.ready a.btn.pri'))) err
 // One pack for $15 gets this sample clean: Stripe, then back to a page that waits for the webhook
 await page.click('[data-buy]');
 await page.waitForFunction(() => /Confirming your payment/.test(document.body.innerText), null, { timeout: 10000 });
-await page.waitForFunction(() => /You bought this pack clean/.test(document.body.innerText), null, { timeout: 20000 });
+await page.waitForFunction(() => /You bought this set clean/.test(document.body.innerText), null, { timeout: 20000 });
 await shot('09-bought-clean');
 const bought = fnCalls.filter(c => c.path === '/functions/v1/studio-billing').pop();
 if (!bought || bought.body.plan !== 'pack' || bought.body.batch !== batch.id) errors.push('the $15 button should buy one pack for this sample');
@@ -311,6 +319,8 @@ if (!said.includes('New habits are hard to keep past Friday.') || said.includes(
 const motions = batch.spec.body.map(s => s.motion).join(',');
 if (motions !== 'rise,page,zoom') errors.push('scene motions should be rise,page,zoom, got ' + motions);
 if (batch.spec.voice.id !== 'Xb7hH8MSUJpSbSDYk0k2') errors.push('the picked voice (Alice) did not reach the spec');
+if (batch.spec.template !== 'features' || batch.spec.music !== 'calm') errors.push('the picked style and music did not reach the spec: ' + batch.spec.template + ', ' + batch.spec.music);
+if (!batch.spec.voice.delivery || batch.spec.brand.theme.picked !== false) errors.push('the spec should carry the delivery, and say the colour was not picked');
 if (batch.spec.cta.lines[0] !== 'Build habits that stick.') errors.push('the end-card line did not reach the spec');
 
 // App two, set up by hand, with AI off: hooks are written by hand and a pack needs three
@@ -363,7 +373,7 @@ billingOn = false;
 await page.goto('http://forge.test/app/#/subscribe');
 await page.waitForSelector('[data-plan="pro"]');
 const cards = await page.$$eval('.plancard', els => els.map(e => e.querySelector('h3').textContent + ' ' + e.querySelector('.amt').textContent));
-if (cards.join(' | ') !== 'One pack $15 once | Starter $30 a month | Pro $49 a month') errors.push('the plans should be one pack, Starter and Pro, got ' + cards);
+if (cards.join(' | ') !== 'One set $15 once | Starter $30 a month | Pro $49 a month') errors.push('the plans should be one set, Starter and Pro, got ' + cards);
 await page.click('[data-plan="pro"]');
 await page.waitForSelector('#sub-ask-go');
 await page.fill('#sub-note', 'For two apps');
@@ -395,9 +405,9 @@ await page.goto('http://forge.test/app/#/app/' + p1.id + '/make/' + batch.id);
 await page.waitForFunction(() => /these are the clean files/.test(document.body.innerText), null, { timeout: 15000 });
 await shot('14-clean');
 const srcs = await page.$$eval('.ready video', els => els.map(e => e.getAttribute('src') || ''));
-if (srcs.length !== 5 || !srcs.every(u => u.includes('/x/clean/videos/'))) errors.push('a subscriber should play the clean videos, got ' + srcs);
-if (!/\/x\/clean\/habitly-ad-pack\.zip/.test(await page.getAttribute('.ready a.btn.pri', 'href') || '')) errors.push('a subscriber should download the clean zip');
-if (!/pack.? left this month/.test(await page.textContent('.packs'))) errors.push('the header should count the month\'s packs');
+if (srcs.length !== sampleManifest.ads.length || !srcs.every(u => u.includes('/x/clean/videos/'))) errors.push('a subscriber should play the clean videos, got ' + srcs);
+if (!/\/x\/clean\/habitly-ads\.zip/.test(await page.getAttribute('.ready a.btn.pri', 'href') || '')) errors.push('a subscriber should download the clean zip');
+if (!/sets? left this month/.test(await page.textContent('.packs'))) errors.push('the header should count the month\'s packs');
 
 console.log(errors.length ? errors.join('\n') : 'no page errors');
 await b.close();

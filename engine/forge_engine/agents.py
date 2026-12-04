@@ -120,7 +120,12 @@ What the viewer sees must match what the voice says at that moment:
 Sounds, kept rare so each one lands (about three in a whole ad):
 - whoosh: true only where something visibly moves: a "page" swipe, or a cut to a different screen.
   Never on two scenes in a row unless both are swipes.
-- A tap sound plays on tap_word by itself. No other sounds: the end card has its own."""
+- A tap sound plays on tap_word by itself. No other sounds: the end card has its own.
+
+before: for a before-and-after ad, the old way this app replaces, in at most 8 plain words, true to
+the brief ("A spreadsheet you stopped updating", "Habits on sticky notes"). It is shown struck
+out next to the app, so it must be something the viewer recognises, never an insult to them and
+never a named competitor. Empty if the brief gives no clear old way."""
 
 DIRECTOR_SCHEMA = {
     'type': 'object',
@@ -146,8 +151,9 @@ DIRECTOR_SCHEMA = {
                          'point_word', 'clip_start', 'clip_end', 'why'],
             'additionalProperties': False,
         }},
+        'before': {'type': 'string'},
     },
-    'required': ['scenes'],
+    'required': ['scenes', 'before'],
     'additionalProperties': False,
 }
 
@@ -182,6 +188,9 @@ def direction_prompt(job, S):
 def apply_direction(job, answer):
     """A new Job with the director's choices, each checked against what the scene allows."""
     data = copy.deepcopy(job.data)
+    before = jobs.clean(answer.get('before'))[:60]
+    if before and not (data.get('compare') or {}).get('before'):
+        data['compare'] = dict(data.get('compare') or {}, before=before)
     by = {a['scene'] - 1: a for a in answer.get('scenes', []) if isinstance(a.get('scene'), int)}
     prev = None
     for i, s in enumerate(data['body']):
