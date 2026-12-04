@@ -328,7 +328,7 @@
       '<div class="auth"><a class="brand" href="/"><i></i>ForgeLabs <span class="sub">App Ad Studio</span></a><div class="card">' +
       "<h1>" + (up ? "Create your account" : "Sign in") + "</h1>" +
       (up ? '<p class="small next">' + (t ? "Next, the Studio sets up " + esc(t.name || "your app") + " with your hooks. " : "Next, paste your store link. ") +
-        "Your first pack is a watermarked sample to watch and share. The clean files come with a subscription.</p>" : "") +
+        "Your first pack is a watermarked sample to watch and share. Clean packs are $15 each, or from $30 a month.</p>" : "") +
       (notice ? '<p class="small muted" role="status">' + esc(notice) + "</p>" : "") +
       '<div id="a-oauth"></div>' +
       '<form id="authf" style="margin-top:16px" novalidate>' +
@@ -585,7 +585,7 @@
       '<div id="h-list">' + (t.hooks.length ? t.hooks.map(tryCard).join("") : '<p class="small muted">No hooks this time. Try again in a minute.</p>') + "</div></div>" +
       '<div class="card flow go"><h2>Make the video</h2>' +
       '<p class="small">Create an account and the Studio sets ' + name + " up with these hooks, writes the script and renders a sample pack: a video for each hook with your voiceover and captions, plus images, ad copy and a test plan.</p>" +
-      '<p class="small muted">The sample is watermarked so you can watch it and share it. The clean files come with a subscription.</p>' +
+      '<p class="small muted">The sample is watermarked so you can watch it and share it. Clean packs are $15 each, or from $30 a month.</p>' +
       '<div class="row"><a class="btn pri big" href="#/signup">Create an account</a><a class="btn" href="#/signin">Sign in</a>' +
       '<button class="btn link small" id="try-new" type="button">Try another app</button></div></div></div>' +
       '<aside class="rv-side"><div class="pv"><canvas id="pv" width="540" height="960" role="img" aria-label="Preview: the hook over your app\'s first screen"></canvas></div>' +
