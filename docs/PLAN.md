@@ -332,6 +332,17 @@ watermarked sample, then pay for the clean file. README.md, "Plans and limits", 
 - Done 2026-12-02: the worker PC runs the new code (with the captions fix) with three workers and
   the Anthropic key, and its packs have the quality check (see "The Studio flow" above). The venv
   has every package, so later updates need only stop, pull and start (README.md).
+- Done 2026-12-04: everything from 2026-12-03 is live (migrations, the six functions, the email
+  secrets, the magic-link email, the site), and the worker PC runs it. Checked live: the try page
+  without an account (hooks in 12 s); the contact form (emailed in 2 s); Stripe in test mode end to
+  end (a $15 pack, Pro, switching to Starter, cancelling, the billing page); and a real 5-ad sample
+  for an account without a subscription: 295 s, watermarked, its clean files out of the account's
+  reach (signing or downloading them is refused, studio-files says not_subscribed) until a bought
+  pack unlocked them.
+- **Stripe live key:** online payment is off (no `STRIPE_SECRET_KEY` secret) because only a test key
+  was given. Put the live key in `.env.local` as `STRIPE_API_KEY` and run
+  `supabase/stripe-setup.mjs`; until then the plan buttons email the owner.
+- **Google sign-in:** the OAuth client (see "Sign-up with Google or email" above).
 - **ElevenLabs plan:** Starter (3 voices at once, 40,000 credits a month, about 110 three-ad packs;
   this month's limit is 59,018, until 2027-01-02). A bigger plan raises both; then raise
   `FORGE_WORKERS` to match.
