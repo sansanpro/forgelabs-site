@@ -359,8 +359,11 @@ watermarked sample, then pay for the clean file. README.md, "Plans and limits", 
   from the icon, a font, voice and music that suit the category, a director that rings or taps what
   each line names, recordings cut to the lines, and copy from the store listing and its top reviews.
   "Watch me" hooks need the customer's selfie clip. Customers see "set" or "ads", never "pack".
-  To go live: merge, restart the worker, redeploy `studio-store` and `studio-ai`, and rerun
-  `stripe-setup.mjs` once the live key is in, so the products are called sets.
+  Live since 2026-12-04: both merged, the worker restarted on them, `studio-store` (v10) and
+  `studio-ai` (v13) redeployed, the sign-up email updated. Checked live: the store import brings in
+  reviews, the claim check blocks "Watch me", and a real three-ad set for the test account rendered
+  in the demo template in about two minutes, with the director, the music (upbeat) and the quality
+  check. Still to do: rerun `stripe-setup.mjs` once the live key is in, so the products are called sets.
 - **The Studio's first-second preview** draws only the showcase and features layouts. For the other
   templates its caption says the style lays the hook out its own way, and "Check the frames first"
   shows the real layout. Drawing each template in the browser would duplicate the engine.
